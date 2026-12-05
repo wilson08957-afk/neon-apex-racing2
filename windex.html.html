@@ -1,0 +1,3145 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Apex 3D - 極速霓虹 4K/8K 賽車模擬器</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Three.js 與 Tone.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- 引入 PeerJS 點對點 WebRTC 多人連線引擎 -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <!-- 引入 Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #05050a;
+            font-family: 'Orbitron', 'Noto Sans TC', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            touch-action: none;
+        }
+        /* 霓虹發光效果 */
+        .neon-text-cyan {
+            text-shadow: 0 0 10px rgba(0, 243, 255, 0.8), 0 0 20px rgba(0, 243, 255, 0.4);
+        }
+        .neon-text-pink {
+            text-shadow: 0 0 10px rgba(255, 0, 128, 0.8), 0 0 20px rgba(255, 0, 128, 0.4);
+        }
+        .glass-panel {
+            background: rgba(12, 16, 28, 0.75);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 243, 255, 0.25);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.6);
+        }
+        /* 氮氣條動畫 */
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 12px #00f3ff; }
+            50% { box-shadow: 0 0 24px #ff0080; }
+        }
+        .nitro-active {
+            animation: pulseGlow 0.4s infinite;
+        }
+        /* 速度線疊加層 */
+        #speed-lines {
+            pointer-events: none;
+            background: radial-gradient(circle, transparent 55%, rgba(0, 243, 255, 0.16) 100%);
+            opacity: 0;
+            transition: opacity 0.2s ease;
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <!-- 3D 渲染畫布 -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 高速動態模糊邊緣特效 -->
+    <div id="speed-lines" class="fixed inset-0 z-10"></div>
+
+    <!-- 動態系統警示橫幅（加油/休息站補給、爆胎、警車追緝、引擎過熱與低油量提示） -->
+    <div id="status-alert" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full glass-panel border border-cyan-400 text-cyan-300 text-xs sm:text-sm font-black tracking-wider shadow-lg"></div>
+
+    <!-- 左上角：即時 FPS 監控與系統遙測面板 -->
+    <div id="telemetry-panel" class="fixed top-4 left-4 z-20 glass-panel rounded-xl p-3 text-xs sm:text-sm min-w-[205px]">
+        <div class="flex items-center justify-between border-b border-cyan-500/30 pb-1.5 mb-2">
+            <span class="text-cyan-400 font-bold tracking-wider">SYSTEM TELEMETRY</span>
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+        </div>
+        <div class="space-y-1 font-mono text-[11px] sm:text-xs">
+            <div class="flex justify-between">
+                <span class="text-slate-400">FPS (幀率):</span>
+                <span id="fps-display" class="text-emerald-400 font-bold">60 FPS</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">渲染解析度:</span>
+                <span id="res-display" class="text-cyan-300">4K UHD</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">圖形品質:</span>
+                <span id="gfx-status-display" class="text-pink-400 font-bold">極強 (ULTRA)</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">動態天氣:</span>
+                <span id="weather-telemetry" class="text-sky-300 font-bold">☀️ 晴朗 (抓地 100%)</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">行駛距離:</span>
+                <span id="dist-display" class="text-white">0.00 km</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">危險超車:</span>
+                <span id="near-miss-display" class="text-amber-400 font-bold">0 次</span>
+            </div>
+            <div class="flex justify-between border-t border-slate-700/60 pt-1 mt-1">
+                <span class="text-slate-400">引擎溫度:</span>
+                <span id="temp-telemetry" class="text-emerald-400 font-bold">85°C</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">剩餘油/電量:</span>
+                <span id="fuel-telemetry" class="text-amber-400 font-bold">100%</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-slate-400">輪胎壽命:</span>
+                <span id="tire-telemetry" class="text-cyan-400 font-bold">100%</span>
+            </div>
+            <div class="flex justify-between border-t border-slate-700/60 pt-1 mt-1">
+                <span class="text-slate-400">通緝星級:</span>
+                <span id="wanted-display" class="text-slate-500 font-bold">☆☆☆☆☆</span>
+            </div>
+        </div>
+    </div>
+    <!-- 右上角：可收合的功能控制列、車庫與改裝商店按鈕 -->
+    <div class="fixed top-3 right-3 z-30 flex flex-col items-end gap-1.5 max-w-[92vw]">
+        <!-- 收合 / 展開總開關 -->
+        <button id="btn-toggle-menu" class="glass-panel px-3 py-1.5 rounded-xl border border-cyan-400/60 text-cyan-200 font-bold text-xs flex items-center gap-1.5 hover:bg-cyan-500/30 transition cursor-pointer shadow-lg">
+            <span id="toggle-menu-icon">🔼</span>
+            <span id="toggle-menu-label">收起選單</span>
+        </button>
+
+        <!-- 可收起的功能列與改裝面板容器 -->
+        <div id="top-collapsible-menu" class="flex flex-col items-end gap-1.5 transition-all duration-200">
+            <div class="glass-panel rounded-xl p-2 flex flex-wrap justify-end gap-1.5 text-xs">
+                <button id="btn-multiplayer" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/30 hover:bg-emerald-500/50 border border-emerald-400/70 text-emerald-200 font-bold transition cursor-pointer flex items-center gap-1">
+                    <span>🌐</span> <span id="mp-btn-label">多人連線 (單人)</span>
+                </button>
+                <button id="btn-garage" class="px-2.5 py-1.5 rounded-lg bg-indigo-500/30 hover:bg-indigo-500/50 border border-indigo-400/60 text-indigo-200 font-bold transition cursor-pointer">
+                    🏎️ 車庫 (<span id="car-model-label">流線超跑</span>)
+                </button>
+                <button id="btn-shop" class="px-2.5 py-1.5 rounded-lg bg-amber-500/30 hover:bg-amber-500/50 border border-amber-400/60 text-amber-200 font-bold transition cursor-pointer">
+                    🔧 改裝商店
+                </button>
+                <button id="btn-trans" class="px-2.5 py-1.5 rounded-lg bg-pink-500/30 hover:bg-pink-500/50 border border-pink-400/60 text-pink-200 font-bold transition cursor-pointer" title="切換自排/手排變速箱 (T)">
+                    ⚙️ <span id="trans-label">自排 (AT)</span>
+                </button>
+                <button id="btn-weather" class="px-2.5 py-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/40 border border-teal-400/40 text-teal-300 font-bold transition cursor-pointer" title="切換動態天氣">
+                    🌦️ <span id="weather-btn-label">動態天氣</span>
+                </button>
+                <button id="btn-camera" class="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/40 border border-cyan-400/40 text-cyan-300 font-bold transition cursor-pointer" title="切換視角 (C)">
+                    🎥 <span id="cam-label">追尾視角</span>
+                </button>
+                <button id="btn-env" class="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/40 border border-purple-400/40 text-purple-300 font-bold transition cursor-pointer" title="切換天候 (E)">
+                    🌃 <span id="env-label">賽博夜都</span>
+                </button>
+                <button id="btn-res" class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/40 border border-amber-400/40 text-amber-300 font-bold transition cursor-pointer" title="切換解析度">
+                    🖥️ <span id="res-label">4K UHD</span>
+                </button>
+                <button id="btn-gfx" class="px-2.5 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/40 text-rose-300 font-bold transition cursor-pointer" title="切換圖形品質">
+                    🎛️ <span id="gfx-label">畫質: 極強</span>
+                </button>
+                <button id="btn-audio" class="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-300 font-bold transition cursor-pointer" title="開關音效 (M)">
+                    <span id="audio-icon">🔊</span>
+                </button>
+            </div>
+
+            <!-- 超跑烤漆與專屬塗裝車皮 (Livery) 改裝面板 -->
+            <div class="glass-panel rounded-xl px-3 py-2 flex flex-col gap-1.5 text-xs">
+                <div class="flex items-center justify-end gap-2">
+                    <span class="text-slate-400">烤漆:</span>
+                    <button onclick="setCarColor(0x00f3ff)" class="w-4 h-4 rounded-full bg-cyan-400 border border-white/60 hover:scale-125 transition cursor-pointer" title="霓虹青"></button>
+                    <button onclick="setCarColor(0xff0055)" class="w-4 h-4 rounded-full bg-rose-600 border border-white/60 hover:scale-125 transition cursor-pointer" title="魅影紅"></button>
+                    <button onclick="setCarColor(0xffbe0b)" class="w-4 h-4 rounded-full bg-amber-400 border border-white/60 hover:scale-125 transition cursor-pointer" title="閃電黃"></button>
+                    <button onclick="setCarColor(0xa855f7)" class="w-4 h-4 rounded-full bg-purple-500 border border-white/60 hover:scale-125 transition cursor-pointer" title="極光紫"></button>
+                    <button onclick="setCarColor(0xf8fafc)" class="w-4 h-4 rounded-full bg-slate-100 border border-white/60 hover:scale-125 transition cursor-pointer" title="極地白"></button>
+                </div>
+                <div class="flex items-center justify-end gap-1.5 border-t border-slate-700/60 pt-1.5">
+                    <span class="text-slate-400">車皮:</span>
+                    <button onclick="setCarLivery('solid')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-cyan-500/30 border border-slate-600 text-[10px] text-slate-200 transition cursor-pointer">純色</button>
+                    <button onclick="setCarLivery('stripes')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-cyan-500/30 border border-slate-600 text-[10px] text-cyan-300 transition cursor-pointer">賽道雙紋</button>
+                    <button onclick="setCarLivery('cyber')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-pink-500/30 border border-slate-600 text-[10px] text-pink-300 transition cursor-pointer">賽博閃電</button>
+                    <button onclick="setCarLivery('gold')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-amber-500/30 border border-slate-600 text-[10px] text-amber-300 transition cursor-pointer">黑金皇冠</button>
+                    <button onclick="setCarLivery('carbon')" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-emerald-500/30 border border-slate-600 text-[10px] text-emerald-300 transition cursor-pointer">鍛造碳纖</button>
+                </div>
+                <!-- 性能調校滑桿：轉向靈敏度與最高極速 -->
+                <div class="flex flex-col gap-1.5 border-t border-slate-700/60 pt-1.5 mt-0.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-slate-400 text-[11px] whitespace-nowrap">轉向靈敏:</span>
+                        <input id="slider-steer" type="range" min="15" max="60" step="1" value="30" class="w-24 sm:w-28 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-cyan-400">
+                        <span id="val-steer" class="text-cyan-300 font-mono text-[11px] w-9 text-right">30</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-slate-400 text-[11px] whitespace-nowrap">極速限制:</span>
+                        <input id="slider-maxspeed" type="range" min="180" max="600" step="10" value="280" class="w-24 sm:w-28 h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-pink-400">
+                        <span id="val-maxspeed" class="text-pink-300 font-mono text-[11px] w-14 text-right">280 km/h</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 即時分數、改裝金幣與危險超車連擊提示 -->
+        <div class="glass-panel rounded-xl px-3.5 py-1.5 text-right">
+            <div class="flex items-center justify-end gap-3">
+                <div>
+                    <div class="text-[9px] text-amber-400 tracking-widest">CREDITS ($)</div>
+                    <div id="credits-display" class="text-sm sm:text-base font-black text-amber-300">2,500</div>
+                </div>
+                <div class="border-l border-slate-700 pl-3">
+                    <div class="text-[9px] text-slate-400 tracking-widest">SCORE</div>
+                    <div id="score-display" class="text-lg sm:text-xl font-black text-cyan-400 neon-text-cyan">0</div>
+                </div>
+            </div>
+            <div id="combo-badge" class="hidden text-xs font-bold text-amber-400 animate-bounce mt-0.5">🔥 危險超車 +500!</div>
+        </div>
+
+        <!-- 多人連線即時賽道排名榜 (連線時自動顯示) -->
+        <div id="mp-leaderboard" class="hidden glass-panel rounded-xl px-3 py-2 min-w-[190px] text-xs">
+            <div class="flex items-center justify-between border-b border-emerald-500/30 pb-1 mb-1.5">
+                <span class="text-emerald-300 font-black tracking-wider">🏆 LIVE RANKING</span>
+                <span id="mp-room-badge" class="text-[10px] font-mono text-cyan-300">ROOM</span>
+            </div>
+            <div id="mp-leaderboard-list" class="space-y-1 font-mono text-[11px]"></div>
+        </div>
+    </div>
+
+    <!-- 行動裝置觸控按鈕與手勢提示區 -->
+    <div id="touch-controls-layer" class="fixed inset-0 z-20 pointer-events-none">
+        <!-- 頂部手勢與休息站提示膠囊（獨立固定於上方，開局 6 秒後自動收起） -->
+        <div id="top-hint-banner" class="fixed top-16 left-1/2 -translate-x-1/2 w-max max-w-[92vw] text-center glass-panel px-3 py-1 rounded-full text-[11px] text-cyan-300/90 tracking-wider pointer-events-none transition-opacity duration-500">
+            👆 手指左右滑動轉向 • 上滑油門 • 雙指氮氣 • 駛入休息站可換胎與充電/加油
+        </div>
+
+        <!-- 底部左右雙手觸控踏板與方向鍵（獨立固定於畫面最底部，不受上方提示消失影響） -->
+        <div class="fixed bottom-3 inset-x-0 px-3 sm:px-4 flex justify-between items-end w-full mx-auto pointer-events-none">
+            <!-- 左手：左右轉向大型觸控區 -->
+            <div class="flex gap-2 sm:gap-3 pointer-events-auto z-30">
+                <button id="touch-left" class="w-14 h-14 sm:w-16 sm:h-16 glass-panel rounded-2xl flex items-center justify-center text-xl sm:text-2xl text-cyan-300 border-cyan-400/50 active:bg-cyan-500/40 active:scale-95 transition select-none shadow-lg shadow-cyan-500/20">◀</button>
+                <button id="touch-right" class="w-14 h-14 sm:w-16 sm:h-16 glass-panel rounded-2xl flex items-center justify-center text-xl sm:text-2xl text-cyan-300 border-cyan-400/50 active:bg-cyan-500/40 active:scale-95 transition select-none shadow-lg shadow-cyan-500/20">▶</button>
+            </div>
+
+            <!-- 右手：煞車、油門與氮氣觸控踏板 -->
+            <div class="flex gap-1.5 sm:gap-2.5 pointer-events-auto items-end z-30">
+                <button id="touch-brake" class="w-13 h-14 sm:w-15 sm:h-16 px-2.5 glass-panel rounded-2xl flex flex-col items-center justify-center text-[11px] sm:text-xs font-bold text-amber-400 border-amber-500/50 active:bg-amber-500/40 active:scale-95 transition select-none">
+                    <span>🛑</span>
+                    <span>煞車</span>
+                </button>
+                <button id="touch-gas" class="w-14 h-16 sm:w-16 sm:h-20 glass-panel rounded-2xl flex flex-col items-center justify-center text-[11px] sm:text-xs font-black text-emerald-400 border-emerald-400/60 active:bg-emerald-500/40 active:scale-95 transition select-none shadow-lg shadow-emerald-500/20">
+                    <span class="text-base">⚡</span>
+                    <span>油門</span>
+                </button>
+                <button id="touch-nitro" class="w-14 h-16 sm:w-16 sm:h-20 glass-panel rounded-2xl flex flex-col items-center justify-center text-[11px] sm:text-xs font-black text-pink-400 border-pink-500/60 active:bg-pink-500/40 active:scale-95 transition select-none shadow-lg shadow-pink-500/20">
+                    <span class="text-base">🔥</span>
+                    <span>N2O</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 多車款車庫選擇彈窗 (Garage Modal) -->
+    <div id="garage-modal" class="fixed inset-0 z-40 hidden bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel max-w-2xl w-full rounded-3xl p-6 border-2 border-indigo-400/50 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3 mb-4">
+                <h2 class="text-xl sm:text-2xl font-black text-indigo-300">🏎️ 專屬賽車車庫 (VEHICLE GARAGE)</h2>
+                <button onclick="closeModals()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/40 text-sm font-bold cursor-pointer">✕ 關閉</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="garage-grid">
+                <!-- 由 JS 動態渲染四款車型卡片 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 改裝零件商店彈窗 (Tuning Shop Modal) -->
+    <div id="shop-modal" class="fixed inset-0 z-40 hidden bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel max-w-2xl w-full rounded-3xl p-6 border-2 border-amber-400/50 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3 mb-4">
+                <div>
+                    <h2 class="text-xl sm:text-2xl font-black text-amber-300">🔧 賽道改裝零件商店 (TUNING SHOP)</h2>
+                    <p class="text-xs text-slate-400">可用改裝金幣: <span id="shop-credits" class="text-amber-300 font-bold">2,500</span> CR</p>
+                </div>
+                <button onclick="closeModals()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/40 text-sm font-bold cursor-pointer">✕ 關閉</button>
+            </div>
+            <div class="space-y-2.5" id="shop-items-list">
+                <!-- 由 JS 動態渲染升級零件列表 -->
+            </div>
+        </div>
+    </div>
+
+    <!-- 多人連線大廳彈窗 (PeerJS Multiplayer Lobby Modal) -->
+    <div id="mp-modal" class="fixed inset-0 z-40 hidden bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel max-w-lg w-full rounded-3xl p-6 border-2 border-emerald-400/60 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-700 pb-3 mb-4">
+                <div>
+                    <h2 class="text-xl sm:text-2xl font-black text-emerald-300">🌐 多人連線競速大廳 (P2P)</h2>
+                    <p class="text-xs text-slate-400">免伺服器點對點直連 • 支援好友跨裝置同場尬車</p>
+                </div>
+                <button onclick="closeModals()" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-rose-500/40 text-sm font-bold cursor-pointer">✕ 關閉</button>
+            </div>
+
+            <!-- 玩家暱稱設定 -->
+            <div class="mb-4">
+                <label class="block text-xs text-cyan-300 font-bold mb-1">你的車手代號 (Nickname)</label>
+                <input id="mp-nickname-input" type="text" maxlength="14" placeholder="輸入車手暱稱..." class="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-cyan-500/40 text-white font-bold text-sm focus:outline-none focus:border-cyan-400">
+            </div>
+
+            <!-- 連線狀態訊息區 -->
+            <div id="mp-status-box" class="mb-4 p-3 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-slate-300 flex items-center justify-between">
+                <span id="mp-status-text">狀態：尚未連線 (單人模式)</span>
+                <span id="mp-ping-badge" class="font-mono text-emerald-400 hidden">P2P READY</span>
+            </div>
+
+            <!-- 未連線時：建立房間或加入房間 -->
+            <div id="mp-setup-section" class="space-y-4">
+                <div class="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-500/40">
+                    <div class="text-sm font-black text-emerald-300 mb-1">1. 建立新房間 (當房主 Host)</div>
+                    <p class="text-xs text-slate-400 mb-3">自動生成 5 碼專屬房號，傳給好友即可加入你的賽道。</p>
+                    <button id="btn-create-room" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-sm tracking-wider transition cursor-pointer">
+                        🚀 建立房間並取得房號
+                    </button>
+                </div>
+
+                <div class="p-4 rounded-2xl bg-cyan-950/30 border border-cyan-500/40">
+                    <div class="text-sm font-black text-cyan-300 mb-1">2. 加入好友房間 (Join Room)</div>
+                    <p class="text-xs text-slate-400 mb-2">輸入房主提供的 5 碼房號（例如 APEX-8K2 或 8K29A）：</p>
+                    <div class="flex gap-2">
+                        <input id="mp-join-code-input" type="text" maxlength="12" placeholder="輸入房號..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-900 border border-cyan-500/50 text-cyan-200 font-mono font-bold uppercase text-sm focus:outline-none focus:border-cyan-300">
+                        <button id="btn-join-room" class="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-sm transition cursor-pointer">
+                            連線加入
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 已連線時：顯示房號、一鍵複製與房間玩家列表 -->
+            <div id="mp-connected-section" class="hidden space-y-4">
+                <div class="p-4 rounded-2xl bg-slate-900 border border-emerald-400/50 text-center">
+                    <div class="text-xs text-slate-400 mb-1">目前房間代碼 (點擊複製傳給朋友)</div>
+                    <div class="flex items-center justify-center gap-2">
+                        <span id="mp-active-room-code" class="text-2xl sm:text-3xl font-black font-mono tracking-widest text-emerald-400">-----</span>
+                        <button id="btn-copy-room" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 border border-emerald-400/50 text-xs font-bold text-emerald-200 cursor-pointer">
+                            📋 複製房號
+                        </button>
+                    </div>
+                    <p class="text-[11px] text-amber-300/90 mt-2">💡 提示：在手機/iPad 切換去通訊軟體貼上房號後，切回本視窗會自動保持連線！</p>
+                </div>
+
+                <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-700">
+                    <div class="text-xs font-bold text-cyan-300 mb-2">線上車手列表 (<span id="mp-player-count">1</span> 人在線)</div>
+                    <div id="mp-player-list" class="space-y-1.5 text-xs"></div>
+                </div>
+
+                <button id="btn-leave-room" class="w-full py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/40 border border-rose-500/60 text-rose-300 font-bold text-xs transition cursor-pointer">
+                    🔌 斷開連線並返回單人模式
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 手指滑動虛擬搖桿視覺回饋指示圈 -->
+    <div id="touch-indicator" class="fixed w-16 h-16 rounded-full border-2 border-cyan-400/80 bg-cyan-400/15 pointer-events-none z-20 hidden -translate-x-1/2 -translate-y-1/2 shadow-[0_0_20px_rgba(0,243,255,0.6)]"></div>
+
+    <!-- 開始畫面 / 遊戲結束覆蓋層 -->
+    <div id="overlay-screen" class="fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel max-w-lg w-full rounded-3xl p-8 text-center border-2 border-cyan-400/50">
+            <div class="inline-block px-3 py-1 rounded-full bg-cyan-500/20 text-cyan-300 text-xs font-bold tracking-widest mb-3">
+                4K / 8K ULTRA HD • 3D WEBGL ENGINE
+            </div>
+            <h1 id="overlay-title" class="text-4xl sm:text-5xl font-black italic tracking-tight mb-2 neon-text-cyan">
+                NEON APEX 3D
+            </h1>
+            <p id="overlay-subtitle" class="text-slate-300 text-sm mb-6">
+                極速霓虹賽車模擬器 — 穿梭於無盡的賽博龐克高速公路，挑戰極限時速與危險超車！
+            </p>
+
+            <!-- 遊戲結束統計數據 (預設隱藏) -->
+            <div id="gameover-stats" class="hidden grid grid-cols-3 gap-3 bg-slate-900/80 rounded-2xl p-4 mb-6 border border-slate-700">
+                <div>
+                    <div class="text-xs text-slate-400">最終得分</div>
+                    <div id="final-score" class="text-xl font-bold text-cyan-400">0</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-400">行駛距離</div>
+                    <div id="final-dist" class="text-xl font-bold text-pink-400">0 km</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-400">危險超車</div>
+                    <div id="final-nearmiss" class="text-xl font-bold text-amber-400">0</div>
+                </div>
+            </div>
+
+            <!-- 操作指南 -->
+            <div class="bg-slate-900/60 rounded-xl p-4 mb-6 text-left text-xs text-slate-300 space-y-2 border border-slate-800">
+                <div class="font-bold text-cyan-400 mb-1">🎮 全平台操作控制指南（支援手指觸控 & 鍵盤）：</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div><span class="text-cyan-300 font-bold">👆 手指左右滑動</span> : 類比精準轉向</div>
+                    <div><span class="text-pink-400 font-bold">✌️ 雙指按住 / N2O鈕</span> : 氮氣噴射</div>
+                    <div><span class="text-emerald-400 font-bold">☝️ 手指上滑 / 油門鈕</span> : 極速前進</div>
+                    <div><span class="text-amber-400 font-bold">👇 手指下滑 / 煞車鈕</span> : 減速過彎</div>
+                </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2.5">
+                <button id="btn-start" class="flex-1 py-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black text-lg tracking-wider shadow-lg shadow-cyan-500/30 active:scale-95 transition cursor-pointer">
+                    啟動引擎 / START ENGINE
+                </button>
+                <button id="btn-start-mp" class="py-4 px-5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/40 border-2 border-emerald-400/70 text-emerald-300 font-black text-sm tracking-wider active:scale-95 transition cursor-pointer">
+                    🌐 好友連線
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部精簡型數位儀表板（縮小寬度與高度，完全不擋左右觸控按鈕） -->
+    <div class="fixed bottom-2.5 left-1/2 -translate-x-1/2 z-20 glass-panel rounded-2xl px-3 py-1.5 w-[56vw] sm:w-[340px] max-w-[360px] border border-cyan-400/30 pointer-events-none">
+        <div class="flex items-center justify-between gap-2">
+            <!-- 左側：檔位與手排換檔撥片 -->
+            <div class="flex items-center gap-1 pointer-events-auto">
+                <button id="btn-shift-down" class="hidden w-7 h-7 rounded-lg bg-slate-800 hover:bg-amber-500/30 border border-amber-400/50 text-amber-300 font-black text-xs cursor-pointer" title="降檔 (Q)">-</button>
+                <div class="px-2 py-0.5 rounded-lg bg-slate-900/90 border border-cyan-500/40 text-center min-w-[36px]">
+                    <div class="text-[8px] text-slate-400 leading-none">GEAR</div>
+                    <div id="gear-display" class="text-xs sm:text-sm font-black text-cyan-300 leading-tight">N</div>
+                </div>
+                <button id="btn-shift-up" class="hidden w-7 h-7 rounded-lg bg-slate-800 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 font-black text-xs cursor-pointer" title="升檔 (E)">+</button>
+            </div>
+
+            <!-- 中間：數位時速與轉速 -->
+            <div class="flex items-baseline gap-1">
+                <span id="speed-display" class="text-2xl sm:text-3xl font-black text-white neon-text-cyan">0</span>
+                <span class="text-[10px] font-bold text-cyan-400">KM/H</span>
+                <span id="rpm-num-display" class="hidden md:inline-block ml-1 text-[10px] font-mono text-amber-300">1,200</span>
+            </div>
+
+            <!-- 右側：氮氣存量 -->
+            <div class="w-20 sm:w-24">
+                <div class="flex justify-between text-[8px] font-bold mb-0.5">
+                    <span class="text-pink-400">N2O</span>
+                    <span class="text-cyan-300">BOOST</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+                    <div id="nitro-bar" class="h-full bg-gradient-to-r from-cyan-400 via-blue-500 to-pink-500 transition-all duration-75" style="width: 100%"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 第二排：精簡狀態進度條 -->
+        <div class="grid grid-cols-4 gap-1.5 mt-1.5 pt-1 border-t border-slate-700/60 text-[8px] font-mono">
+            <div>
+                <div class="text-slate-400 leading-none mb-0.5">RPM</div>
+                <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="rpm-bar" class="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500" style="width: 10%"></div>
+                </div>
+            </div>
+            <div>
+                <div id="fuel-label-tag" class="text-slate-400 leading-none mb-0.5">FUEL</div>
+                <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="fuel-bar" class="h-full bg-amber-400" style="width: 100%"></div>
+                </div>
+            </div>
+            <div>
+                <div class="text-slate-400 leading-none mb-0.5">TEMP</div>
+                <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="temp-bar" class="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500" style="width: 45%"></div>
+                </div>
+            </div>
+            <div>
+                <div class="text-slate-400 leading-none mb-0.5">TIRE</div>
+                <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="tire-bar" class="h-full bg-cyan-400" style="width: 100%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * NEON APEX 3D - 4K / 8K 高清 3D 賽車遊戲核心引擎
+         * 包含：Three.js 4K/8K PBR 超採樣渲染、流線曲線超跑、專屬車皮塗裝、
+         *       即時 FPS 監控、Apple A14 晶片硬體優化模式與全方位手指觸控手勢。
+         * ============================================================================
+         */
+
+        // --- 1. 全域變數與遊戲狀態 ---
+        let scene, camera, renderer;
+        let playerCar, carBodyMesh, wheelMeshes = [], nitroFlames = [];
+        let roadSegments = [], buildings = [], streetLights = [], trafficCars = [], particles = [], speedLines3D = [];
+        let serviceStations = []; // 加油站與休息站 3D 設施陣列
+        let policeCars = [];      // 警車追緝 3D 車隊
+        let rainSystem, rainGeo;  // 動態天氣雨滴粒子系統
+        let dirLight, ambientLight, spotLightLeft, spotLightRight;
+
+        // PeerJS 多人連線狀態與遠端玩家池
+        const mp = {
+            peer: null,
+            isConnected: false,
+            isHost: false,
+            roomCode: '',
+            myId: '',
+            myName: 'APEX-' + Math.floor(100 + Math.random() * 899),
+            connections: new Map(), // Host 儲存所有 Client 連線；Client 儲存與 Host 的連線
+            remotePlayers: new Map(), // peerId -> { id, name, carModel, colorHex, livery, x, distance, speed, vx, isNitro, score, mesh, labelSprite, lastSeen }
+            syncTimer: 0,
+            heartbeatTimer: 0
+        };
+
+        // 四大車款定義
+        const CAR_MODELS = {
+            supercar: {
+                id: 'supercar', name: '流線超跑', enName: 'APEX GT-R',
+                desc: '全方位空氣力學設計，高速穩定性與極速表現極為均衡。',
+                accelMult: 1.0, topSpeedBonus: 0, gripMult: 1.0, weight: 1.0,
+                isEV: false, heatRate: 1.0, tireWearRate: 1.0
+            },
+            muscle: {
+                id: 'muscle', name: '美式肌肉車', enName: 'V8 HELLCAT',
+                desc: '重型機械增壓 V8 引擎，低轉速狂暴扭力，車身較重需提前煞車。',
+                accelMult: 1.28, topSpeedBonus: 0.15, gripMult: 0.85, weight: 1.35,
+                isEV: false, heatRate: 1.25, tireWearRate: 1.3
+            },
+            jdm: {
+                id: 'jdm', name: 'JDM 改裝街車', enName: 'TOUGE SPEC-S',
+                desc: '極致輕量化車體與高轉速渦輪，擁有無與倫比的變換車道靈活性。',
+                accelMult: 1.08, topSpeedBonus: -0.1, gripMult: 1.28, weight: 0.82,
+                isEV: false, heatRate: 1.1, tireWearRate: 0.85
+            },
+            ev: {
+                id: 'ev', name: '電動概念超跑', enName: 'VOLT HYPER-EV',
+                desc: '四馬達無段變速瞬間扭力，完全不會引擎過熱，休息站可快速充電。',
+                accelMult: 1.35, topSpeedBonus: 0.05, gripMult: 1.12, weight: 1.15,
+                isEV: true, heatRate: 0.0, tireWearRate: 1.1
+            }
+        };
+
+        // 改裝商店零件等級與升級費用
+        const UPGRADE_DEFS = [
+            { key: 'engine', name: '雙渦輪 / 高壓馬達套件', desc: '提升全速域加速度與最高極速上限', baseCost: 600, maxLv: 5 },
+            { key: 'tires', name: '賽道半熱熔胎 (Semi-Slick)', desc: '大幅提升過彎抓地力，降低輪胎磨耗速度', baseCost: 500, maxLv: 5 },
+            { key: 'brakes', name: '碳陶瓷通風煞車系統', desc: '縮短煞車距離並減少急煞對輪胎的損傷', baseCost: 450, maxLv: 5 },
+            { key: 'cooling', name: '加大鋁合金水冷與散熱器', desc: '抑制高轉速引擎升溫，避免高溫過熱降功率', baseCost: 400, maxLv: 5 },
+            { key: 'nitro', name: '高壓液態 N2O 氮氣增壓瓶', desc: '提升氮氣噴射推力並加快氮氣自動回充', baseCost: 550, maxLv: 5 }
+        ];
+
+        // 動態天氣定義
+        const WEATHER_MODES = [
+            { id: 'clear', name: '☀️ 晴朗夜空', grip: 1.0, rainOpacity: 0.0, roadRoughness: 0.42 },
+            { id: 'rain', name: '🌧️ 暴雨濕滑', grip: 0.65, rainOpacity: 0.75, roadRoughness: 0.14 },
+            { id: 'fog', name: '🌫️ 濃霧低能見度', grip: 0.85, rainOpacity: 0.15, roadRoughness: 0.32 }
+        ];
+
+        // 遊戲狀態參數
+        const state = {
+            isPlaying: false,
+            isGameOver: false,
+            speed: 0,               // 當前速度 (內部單位)
+            maxSpeed: 2.8,          // 一般極速 (約 280 km/h)
+            nitroMaxSpeed: 4.2,     // 氮氣極速 (約 420 km/h)
+            steerSensitivity: 30,   // 可自訂轉向靈敏度 (15 ~ 60)
+            nitro: 100,             // 氮氣存量 (0-100)
+            isNitroActive: false,
+            fuel: 100,              // 油/電量百分比 (0-100%)
+            engineTemp: 82,         // 引擎溫度 (°C)
+            tireHealth: 100,        // 輪胎壽命 (0-100%, <=0 爆胎)
+            isBlowout: false,       // 是否爆胎
+            isRefueling: false,     // 是否正在加油站/休息站補給區內
+            carModel: 'supercar',   // 當前車款 ID
+            transmission: 'AT',     // 'AT' 自排 | 'MT' 手排
+            manualGear: 1,          // 手排當前檔位 (1~6)
+            rpm: 1200,              // 引擎轉速 (1000 ~ 9000 RPM)
+            revLimiterFlash: false, // 手排超轉斷油噴火狀態
+            wantedLevel: 0,         // 警車追緝通緝星級 (0 ~ 5)
+            wantedTimer: 0,         // 通緝冷卻計時
+            credits: 2500,          // 改裝金幣
+            upgrades: { engine: 1, tires: 1, brakes: 1, cooling: 1, nitro: 1 },
+            weatherIdx: 0,          // 動態天氣索引
+            weatherTimer: 0,        // 天氣自動輪替計時
+            autoWeather: true,      // 是否啟用動態天氣自動變化
+            playerX: 0,             // 玩家橫向位置
+            playerVX: 0,            // 玩家橫向速度
+            roadWidth: 18,          // 路面寬度 (4車道)
+            score: 0,
+            distance: 0,
+            elapsedTime: 0,
+            nearMissCount: 0,
+            cameraMode: 0,          // 0: 追尾視角, 1: 引擎蓋第一人稱, 2: 電影高空視角
+            envMode: 0,             // 0: 賽博夜都, 1: 落日余暉, 2: 暴雨極光
+            resMode: 2,             // 0: 720P, 1: HD (1080P), 2: 4K UHD, 3: 8K FUHD
+            gfxMode: 3,             // 0: 弱, 1: 中, 2: 強, 3: 極強
+            topMenuCollapsed: false,// 上方功能選單是否收起
+            carColorHex: 0x00f3ff,  // 當前車身底色
+            carLivery: 'stripes',   // 當前車皮塗裝
+            audioEnabled: true,
+            mouseDragX: 0,          // 滑鼠自由環顧偏移
+            mouseDragY: 0,
+            isDragging: false,
+            lastMouseX: 0,
+            lastMouseY: 0,
+            touchSteerAnalog: 0     // 手指滑動類比轉向值 (-1.0 ~ 1.0)
+        };
+
+        // 輸入按鍵狀態
+        const keys = { up: false, down: false, left: false, right: false, nitro: false };
+
+        // FPS 監控器變數
+        let frameCount = 0;
+        let lastFpsUpdate = performance.now();
+        let currentFps = 60;
+        let lastFrameTime = performance.now();
+
+        // Tone.js 音效合成器變數
+        let audioInitialized = false;
+        let engineOsc, engineSubOsc, engineFilter, engineGain, crashSynth, shiftSynth;
+
+        // --- 2. 音效系統 (Tone.js 程式化引擎聲浪、換檔洩壓聲與撞擊聲) ---
+        function initAudio() {
+            if (audioInitialized) return;
+            try {
+                Tone.start();
+                engineFilter = new Tone.Filter(260, "lowpass").toDestination();
+                engineGain = new Tone.Gain(0.0).connect(engineFilter);
+
+                engineOsc = new Tone.Oscillator(55, "sawtooth").connect(engineGain);
+                engineSubOsc = new Tone.Oscillator(27.5, "triangle").connect(engineGain);
+
+                engineOsc.start();
+                engineSubOsc.start();
+
+                crashSynth = new Tone.NoiseSynth({
+                    noise: { type: 'brown' },
+                    envelope: { attack: 0.01, decay: 0.35, sustain: 0 }
+                }).toDestination();
+
+                shiftSynth = new Tone.NoiseSynth({
+                    noise: { type: 'white' },
+                    envelope: { attack: 0.005, decay: 0.12, sustain: 0 }
+                }).toDestination();
+                shiftSynth.volume.value = -14;
+
+                audioInitialized = true;
+                updateAudioCharacter();
+            } catch (e) {
+                console.warn("音效初始化略過:", e);
+            }
+        }
+
+        // 根據不同車款切換專屬引擎波形與濾波音色
+        function updateAudioCharacter() {
+            if (!audioInitialized || !engineOsc || !engineSubOsc) return;
+            if (state.carModel === 'ev') {
+                engineOsc.type = 'sine';
+                engineSubOsc.type = 'triangle';
+            } else if (state.carModel === 'muscle') {
+                engineOsc.type = 'sawtooth';
+                engineSubOsc.type = 'square';
+            } else {
+                engineOsc.type = 'sawtooth';
+                engineSubOsc.type = 'triangle';
+            }
+        }
+
+        function playShiftSound() {
+            if (!audioInitialized || !state.audioEnabled || !shiftSynth) return;
+            try {
+                if (state.carModel !== 'ev') {
+                    shiftSynth.triggerAttackRelease("16n");
+                }
+            } catch (e) {}
+        }
+
+        let lastTrackedGear = 1;
+        function updateEngineAudio() {
+            if (!audioInitialized || !state.audioEnabled || !state.isPlaying) {
+                if (engineGain) engineGain.gain.rampTo(0, 0.1);
+                return;
+            }
+            const rpmRatio = Math.max(0, Math.min(1, (state.rpm - 1000) / 8000));
+            const speedRatio = Math.min(1, state.speed / state.nitroMaxSpeed);
+
+            // 偵測自排或手排換檔瞬間，觸發洩壓閥音效
+            const currentGear = state.transmission === 'MT'
+                ? state.manualGear
+                : Math.min(6, Math.floor(speedRatio * 6) + 1);
+            if (currentGear !== lastTrackedGear && state.speed > 0.25) {
+                playShiftSound();
+                lastTrackedGear = currentGear;
+            }
+
+            let baseFreq, subFreq, filterFreq;
+            if (state.carModel === 'ev') {
+                // 電動超跑：平滑高頻馬達電流聲，無換檔頓挫
+                baseFreq = 110 + speedRatio * 340 + (state.isNitroActive ? 60 : 0);
+                subFreq = baseFreq * 1.5;
+                filterFreq = 500 + speedRatio * 1800;
+            } else if (state.carModel === 'muscle') {
+                // 美式 V8 肌肉車：低沉渾厚轟鳴
+                baseFreq = 38 + rpmRatio * 95 + (state.isNitroActive ? 25 : 0);
+                subFreq = baseFreq * 0.5;
+                filterFreq = 180 + rpmRatio * 950;
+            } else {
+                // 流線超跑 / JDM：高轉速清脆聲浪
+                baseFreq = 48 + rpmRatio * 135 + (state.isNitroActive ? 35 : 0);
+                subFreq = baseFreq * 0.5;
+                filterFreq = 260 + rpmRatio * 1450;
+            }
+
+            engineOsc.frequency.rampTo(baseFreq, 0.06);
+            engineSubOsc.frequency.rampTo(subFreq, 0.06);
+            engineFilter.frequency.rampTo(filterFreq, 0.06);
+            engineGain.gain.rampTo(0.11 + rpmRatio * 0.11, 0.06);
+        }
+
+        // --- 3. 程式化 4K 高解析 PBR 紋理與賽車車皮貼圖生成器 ---
+        function createAsphaltTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 1024;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#12151f';
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            // 高密度瀝青顆粒
+            for (let i = 0; i < 45000; i++) {
+                const x = Math.random() * 1024;
+                const y = Math.random() * 1024;
+                const shade = 12 + Math.floor(Math.random() * 24);
+                ctx.fillStyle = `rgb(${shade},${shade + 2},${shade + 6})`;
+                ctx.fillRect(x, y, 2, 2);
+            }
+
+            // 輪胎磨耗痕跡 (4車道)
+            const laneCenters = [148, 384, 640, 876];
+            laneCenters.forEach(cx => {
+                const grad = ctx.createLinearGradient(cx - 50, 0, cx + 50, 0);
+                grad.addColorStop(0, 'rgba(0,0,0,0)');
+                grad.addColorStop(0.5, 'rgba(5,7,12,0.35)');
+                grad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(cx - 50, 0, 100, 1024);
+            });
+
+            // 道路兩側霓虹安全邊線
+            ctx.fillStyle = '#00f3ff';
+            ctx.fillRect(18, 0, 14, 1024);
+            ctx.fillRect(992, 0, 14, 1024);
+
+            // 中央雙黃/粉霓虹分隔線
+            ctx.fillStyle = '#ff0080';
+            ctx.fillRect(504, 0, 6, 1024);
+            ctx.fillRect(514, 0, 6, 1024);
+
+            // 車道虛線
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
+            for (let y = 0; y < 1024; y += 128) {
+                ctx.fillRect(262, y + 16, 8, 72);
+                ctx.fillRect(754, y + 16, 8, 72);
+            }
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.anisotropy = 16;
+            return texture;
+        }
+
+        function createAsphaltBumpTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#808080';
+            ctx.fillRect(0, 0, 512, 512);
+            for (let i = 0; i < 20000; i++) {
+                const v = 95 + Math.floor(Math.random() * 65);
+                ctx.fillStyle = `rgb(${v},${v},${v})`;
+                ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        function createCarLiveryTexture(baseColorHex, liveryType) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            const c = new THREE.Color(baseColorHex);
+            const hexStr = '#' + c.getHexString();
+
+            ctx.fillStyle = hexStr;
+            ctx.fillRect(0, 0, 512, 512);
+
+            if (liveryType === 'stripes') {
+                ctx.fillStyle = '#090d16';
+                ctx.fillRect(0, 180, 512, 55);
+                ctx.fillRect(0, 277, 512, 55);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 244, 512, 24);
+            } else if (liveryType === 'cyber') {
+                const grad = ctx.createLinearGradient(0, 0, 512, 512);
+                grad.addColorStop(0, hexStr);
+                grad.addColorStop(0.5, '#ff007f');
+                grad.addColorStop(1, '#1e1b4b');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 512, 512);
+
+                ctx.strokeStyle = '#00f3ff';
+                ctx.lineWidth = 10;
+                for (let i = -256; i < 512; i += 96) {
+                    ctx.beginPath();
+                    ctx.moveTo(i, 0);
+                    ctx.lineTo(i + 180, 256);
+                    ctx.lineTo(i + 40, 512);
+                    ctx.stroke();
+                }
+            } else if (liveryType === 'gold') {
+                ctx.fillStyle = '#0c0e14';
+                ctx.fillRect(0, 0, 512, 512);
+                ctx.fillStyle = '#fbbf24';
+                ctx.fillRect(0, 140, 512, 28);
+                ctx.fillRect(0, 344, 512, 28);
+                ctx.fillStyle = hexStr;
+                ctx.fillRect(0, 210, 512, 92);
+            } else if (liveryType === 'carbon') {
+                ctx.fillStyle = '#111622';
+                ctx.fillRect(0, 0, 512, 512);
+                for (let y = 0; y < 512; y += 16) {
+                    for (let x = 0; x < 512; x += 16) {
+                        ctx.fillStyle = ((x + y) / 16) % 2 === 0 ? '#1e2536' : '#0b0e17';
+                        ctx.fillRect(x, y, 8, 8);
+                        ctx.fillRect(x + 8, y + 8, 8, 8);
+                    }
+                }
+                ctx.fillStyle = hexStr;
+                ctx.globalAlpha = 0.75;
+                ctx.fillRect(0, 220, 512, 72);
+                ctx.globalAlpha = 1.0;
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.anisotropy = 16;
+            return tex;
+        }
+
+        function createBuildingTexture(neonColor) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#090d1a';
+            ctx.fillRect(0, 0, 256, 512);
+
+            for (let y = 20; y < 490; y += 22) {
+                for (let x = 16; x < 240; x += 26) {
+                    if (Math.random() > 0.28) {
+                        const isLit = Math.random() > 0.52;
+                        ctx.fillStyle = isLit ? neonColor : '#1a243b';
+                        ctx.fillRect(x, y, 16, 12);
+                    }
+                }
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        // --- 4. 初始化 3D 場景與高清渲染器 ---
+        function initThreeJS() {
+            const canvas = document.getElementById('game-canvas');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x060814);
+            scene.fog = new THREE.FogExp2(0x060814, 0.0052);
+
+            camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 600);
+            camera.position.set(0, 3.2, 7.2);
+
+            renderer = new THREE.WebGLRenderer({
+                canvas: canvas,
+                antialias: true,
+                powerPreference: "high-performance",
+                precision: "highp"
+            });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.25;
+            renderer.outputEncoding = THREE.sRGBEncoding;
+
+            // 光源配置
+            ambientLight = new THREE.AmbientLight(0x3a4a7a, 1.3);
+            scene.add(ambientLight);
+
+            dirLight = new THREE.DirectionalLight(0x88ccff, 2.0);
+            dirLight.position.set(25, 45, 20);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 5;
+            dirLight.shadow.camera.far = 160;
+            const d = 40;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            buildPlayerSupercar();
+            buildRoadAndEnvironment();
+            initTrafficPool();
+            initPolicePool();
+            initRainSystem();
+            initSpeedLines3D();
+
+            applyResolutionMode();
+            applyGraphicsQuality();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // --- 5. 構建多車款 3D 建模 (流線超跑 / 美式肌肉車 / JDM街車 / 電動概念車) ---
+        function buildPlayerSupercar() {
+            if (playerCar) {
+                scene.remove(playerCar);
+            }
+            playerCar = new THREE.Group();
+            wheelMeshes = [];
+            nitroFlames = [];
+
+            const model = state.carModel;
+            const bodyShape = new THREE.Shape();
+
+            if (model === 'muscle') {
+                // 美式肌肉車：修長平直引擎蓋、硬朗線條
+                bodyShape.moveTo(-2.45, 0.28);
+                bodyShape.lineTo(-2.45, 0.78);
+                bodyShape.lineTo(-0.75, 0.86);
+                bodyShape.lineTo(-0.35, 1.32);
+                bodyShape.lineTo(0.85, 1.32);
+                bodyShape.lineTo(1.45, 0.92);
+                bodyShape.lineTo(2.42, 0.88);
+                bodyShape.lineTo(2.42, 0.30);
+                bodyShape.closePath();
+            } else if (model === 'jdm') {
+                // JDM 改裝街車：緊湊流線轎跑與大斜背
+                bodyShape.moveTo(-2.22, 0.25);
+                bodyShape.quadraticCurveTo(-2.30, 0.56, -1.85, 0.68);
+                bodyShape.bezierCurveTo(-1.25, 0.80, -0.65, 1.32, 0.15, 1.34);
+                bodyShape.bezierCurveTo(0.85, 1.32, 1.45, 0.95, 2.22, 0.84);
+                bodyShape.lineTo(2.25, 0.28);
+                bodyShape.closePath();
+            } else if (model === 'ev') {
+                // 電動概念超跑：極致水滴流線無格柵一體化車身
+                bodyShape.moveTo(-2.38, 0.22);
+                bodyShape.bezierCurveTo(-2.42, 0.62, -1.45, 0.92, -0.45, 1.24);
+                bodyShape.bezierCurveTo(0.35, 1.36, 1.35, 1.15, 2.38, 0.82);
+                bodyShape.lineTo(2.38, 0.26);
+                bodyShape.closePath();
+            } else {
+                // 預設流線超跑
+                bodyShape.moveTo(-2.35, 0.25);
+                bodyShape.quadraticCurveTo(-2.45, 0.52, -2.05, 0.64);
+                bodyShape.bezierCurveTo(-1.45, 0.78, -0.95, 0.86, -0.55, 1.02);
+                bodyShape.bezierCurveTo(-0.15, 1.36, 0.45, 1.38, 1.05, 1.18);
+                bodyShape.bezierCurveTo(1.55, 1.02, 2.05, 0.92, 2.38, 0.85);
+                bodyShape.lineTo(2.42, 0.32);
+                bodyShape.lineTo(-2.35, 0.25);
+            }
+
+            const extrudeSettings = {
+                steps: 2,
+                depth: model === 'muscle' ? 1.82 : 1.72,
+                bevelEnabled: true,
+                bevelThickness: 0.16,
+                bevelSize: 0.14,
+                bevelOffset: 0,
+                bevelSegments: 12,
+                curveSegments: 28
+            };
+
+            const bodyGeo = new THREE.ExtrudeGeometry(bodyShape, extrudeSettings);
+            bodyGeo.center();
+            bodyGeo.rotateY(Math.PI / 2);
+
+            const liveryTex = createCarLiveryTexture(state.carColorHex, state.carLivery);
+            const paintMat = new THREE.MeshPhysicalMaterial({
+                map: liveryTex,
+                color: 0xffffff,
+                metalness: 0.72,
+                roughness: 0.16,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.06
+            });
+
+            carBodyMesh = new THREE.Mesh(bodyGeo, paintMat);
+            carBodyMesh.position.y = 0.68;
+            carBodyMesh.castShadow = true;
+            carBodyMesh.receiveShadow = true;
+            playerCar.add(carBodyMesh);
+
+            // 2. 弧形全景深色玻璃座艙罩
+            const cabinShape = new THREE.Shape();
+            cabinShape.moveTo(-0.65, 0.85);
+            cabinShape.bezierCurveTo(-0.20, 1.35, 0.48, 1.36, 1.15, 1.04);
+            cabinShape.lineTo(0.85, 0.85);
+            cabinShape.closePath();
+
+            const cabinGeo = new THREE.ExtrudeGeometry(cabinShape, {
+                steps: 1,
+                depth: 1.36,
+                bevelEnabled: true,
+                bevelThickness: 0.10,
+                bevelSize: 0.08,
+                bevelSegments: 8,
+                curveSegments: 24
+            });
+            cabinGeo.center();
+            cabinGeo.rotateY(Math.PI / 2);
+
+            const glassMat = new THREE.MeshPhysicalMaterial({
+                color: 0x060b19,
+                metalness: 0.9,
+                roughness: 0.05,
+                clearcoat: 1.0,
+                transparent: true,
+                opacity: 0.92
+            });
+            const cabinMesh = new THREE.Mesh(cabinGeo, glassMat);
+            cabinMesh.position.set(0, 1.03, 0.12);
+            playerCar.add(cabinMesh);
+
+            // 3. 碳纖維前下擾流板、美式機械增壓進氣口或大尾翼
+            const carbonMat = new THREE.MeshStandardMaterial({
+                color: 0x111520,
+                metalness: 0.6,
+                roughness: 0.35
+            });
+
+            const splitter = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.08, 0.65), carbonMat);
+            splitter.position.set(0, 0.24, -2.25);
+            playerCar.add(splitter);
+
+            if (model === 'muscle') {
+                // 美式肌肉車引擎蓋機械增壓進氣鼓包
+                const blower = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.26, 0.95), carbonMat);
+                blower.position.set(0, 0.96, -1.25);
+                playerCar.add(blower);
+            } else if (model !== 'ev') {
+                // 超跑與 JDM 大型競技尾翼
+                const wingBlade = new THREE.Mesh(new THREE.BoxGeometry(model === 'jdm' ? 2.24 : 2.12, 0.07, 0.38), carbonMat);
+                wingBlade.position.set(0, model === 'jdm' ? 1.44 : 1.34, 2.12);
+                wingBlade.rotation.x = 0.14;
+                playerCar.add(wingBlade);
+
+                [-0.65, 0.65].forEach(wx => {
+                    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.24), carbonMat);
+                    strut.position.set(wx, 1.18, 2.10);
+                    playerCar.add(strut);
+                });
+            }
+
+            // 4. 銳利 LED 頭燈與真實聚光燈光束
+            const headLightMat = new THREE.MeshBasicMaterial({ color: model === 'ev' ? 0x38bdf8 : 0xe0f7ff });
+            [-0.68, 0.68].forEach(hx => {
+                const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.14), headLightMat);
+                hl.position.set(hx, 0.56, -2.36);
+                hl.rotation.y = hx > 0 ? -0.25 : 0.25;
+                playerCar.add(hl);
+            });
+
+            spotLightLeft = new THREE.SpotLight(0xdbeafe, 2.5, 55, Math.PI / 5, 0.45, 1);
+            spotLightLeft.position.set(-0.68, 0.65, -2.35);
+            spotLightLeft.target.position.set(-1.2, 0.1, -28);
+            playerCar.add(spotLightLeft);
+            playerCar.add(spotLightLeft.target);
+
+            spotLightRight = new THREE.SpotLight(0xdbeafe, 2.5, 55, Math.PI / 5, 0.45, 1);
+            spotLightRight.position.set(0.68, 0.65, -2.35);
+            spotLightRight.target.position.set(1.2, 0.1, -28);
+            playerCar.add(spotLightRight);
+            playerCar.add(spotLightRight.target);
+
+            // 5. 貫穿式霓虹紅 LED 尾燈與雙出排氣火焰
+            const tailBar = new THREE.Mesh(
+                new THREE.BoxGeometry(1.78, 0.09, 0.10),
+                new THREE.MeshBasicMaterial({ color: 0xff0055 })
+            );
+            tailBar.position.set(0, 0.84, 2.40);
+            playerCar.add(tailBar);
+
+            const flameGeo = new THREE.ConeGeometry(0.13, 1.2, 12);
+            flameGeo.rotateX(Math.PI / 2);
+            const flameMat = new THREE.MeshBasicMaterial({
+                color: model === 'ev' ? 0x38bdf8 : 0x00f3ff,
+                transparent: true,
+                opacity: 0.9
+            });
+            [-0.45, 0.45].forEach(ex => {
+                const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.25, 12), carbonMat);
+                pipe.rotation.x = Math.PI / 2;
+                pipe.position.set(ex, 0.36, 2.38);
+                playerCar.add(pipe);
+
+                const flame = new THREE.Mesh(flameGeo, flameMat);
+                flame.position.set(ex, 0.36, 2.95);
+                flame.visible = false;
+                playerCar.add(flame);
+                nitroFlames.push(flame);
+            });
+
+            // 6. 四顆高精細多輻式輪圈與煞車卡鉗
+            const tireMat = new THREE.MeshStandardMaterial({ color: 0x0d1017, roughness: 0.7 });
+            const rimMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.9, roughness: 0.15 });
+            const caliperMat = new THREE.MeshBasicMaterial({ color: 0xff0055 });
+
+            const wheelPositions = [
+                [-0.96, 0.42, -1.45],
+                [0.96, 0.42, -1.45],
+                [-0.98, 0.44, 1.45],
+                [0.98, 0.44, 1.45]
+            ];
+
+            wheelPositions.forEach(pos => {
+                const wheelGroup = new THREE.Group();
+                const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.32, 24), tireMat);
+                tire.rotation.z = Math.PI / 2;
+                wheelGroup.add(tire);
+
+                const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.33, 16), rimMat);
+                rim.rotation.z = Math.PI / 2;
+                wheelGroup.add(rim);
+
+                const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.14), caliperMat);
+                caliper.position.set(0, 0.16, 0.12);
+                wheelGroup.add(caliper);
+
+                wheelGroup.position.set(pos[0], pos[1], pos[2]);
+                playerCar.add(wheelGroup);
+                wheelMeshes.push(wheelGroup);
+            });
+
+            playerCar.position.x = state.playerX;
+            scene.add(playerCar);
+        }
+
+        // --- 6. 構建高細節賽博龐克高速公路與都市天際線 ---
+        function buildRoadAndEnvironment() {
+            const asphaltTex = createAsphaltTexture();
+            const bumpTex = createAsphaltBumpTexture();
+            const roadMat = new THREE.MeshStandardMaterial({
+                map: asphaltTex,
+                bumpMap: bumpTex,
+                bumpScale: 0.04,
+                roughness: 0.42,
+                metalness: 0.25
+            });
+
+            const sidewalkMat = new THREE.MeshStandardMaterial({
+                color: 0x161b29,
+                roughness: 0.65,
+                metalness: 0.2
+            });
+
+            const neonColors = ['#00f3ff', '#ff0080', '#a855f7', '#fbbf24'];
+            const segmentLen = 40;
+
+            for (let i = 0; i < 16; i++) {
+                const segGroup = new THREE.Group();
+                const zPos = -i * segmentLen;
+
+                // 主路面
+                const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(state.roadWidth, segmentLen), roadMat);
+                roadMesh.rotation.x = -Math.PI / 2;
+                roadMesh.receiveShadow = true;
+                segGroup.add(roadMesh);
+
+                // 兩側人行道與防撞護欄
+                [-1, 1].forEach(side => {
+                    const sw = new THREE.Mesh(new THREE.BoxGeometry(6, 0.35, segmentLen), sidewalkMat);
+                    sw.position.set(side * (state.roadWidth / 2 + 3), 0.175, 0);
+                    sw.receiveShadow = true;
+                    segGroup.add(sw);
+
+                    const rail = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.25, 0.85, segmentLen),
+                        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.2 })
+                    );
+                    rail.position.set(side * (state.roadWidth / 2 + 0.25), 0.425, 0);
+                    segGroup.add(rail);
+
+                    // 路燈柱與霓虹燈條
+                    const pole = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.1, 0.14, 7.5, 8),
+                        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8 })
+                    );
+                    pole.position.set(side * (state.roadWidth / 2 + 0.8), 3.75, 0);
+                    segGroup.add(pole);
+
+                    const arm = new THREE.Mesh(
+                        new THREE.BoxGeometry(2.4, 0.12, 0.16),
+                        new THREE.MeshBasicMaterial({ color: side === -1 ? 0x00f3ff : 0xff0080 })
+                    );
+                    arm.position.set(side * (state.roadWidth / 2 - 0.2), 7.4, 0);
+                    segGroup.add(arm);
+                    streetLights.push(arm);
+
+                    // 兩側摩天大樓群
+                    const bHeight = 26 + Math.random() * 48;
+                    const bWidth = 10 + Math.random() * 8;
+                    const bDepth = 16 + Math.random() * 14;
+                    const bColor = neonColors[(i + (side > 0 ? 1 : 0)) % neonColors.length];
+                    const bTex = createBuildingTexture(bColor);
+
+                    const bMat = new THREE.MeshStandardMaterial({
+                        map: bTex,
+                        emissiveMap: bTex,
+                        emissive: new THREE.Color(bColor),
+                        emissiveIntensity: 0.55,
+                        roughness: 0.35,
+                        metalness: 0.5
+                    });
+
+                    const building = new THREE.Mesh(new THREE.BoxGeometry(bWidth, bHeight, bDepth), bMat);
+                    building.position.set(side * (state.roadWidth / 2 + 6 + bWidth / 2 + Math.random() * 3), bHeight / 2, (Math.random() - 0.5) * 14);
+                    segGroup.add(building);
+
+                    // 頂冠天線與霓虹廣告牌
+                    if (i % 2 === 0) {
+                        const sign = new THREE.Mesh(
+                            new THREE.BoxGeometry(0.3, 4.5, 8.5),
+                            new THREE.MeshBasicMaterial({ color: bColor })
+                        );
+                        sign.position.set(side * (state.roadWidth / 2 + 5.5), 11 + Math.random() * 6, 0);
+                        segGroup.add(sign);
+                    }
+                    buildings.push(building);
+                });
+
+                segGroup.position.z = zPos;
+                scene.add(segGroup);
+                roadSegments.push(segGroup);
+            }
+
+            // 建立路邊霓虹加油站與高速公路休息站
+            buildServiceStations();
+        }
+
+        // 建立 3D 加油站與休息站建築與發光補給車道
+        function createStationSignTexture(title, sub, colorHex) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#070b14';
+            ctx.fillRect(0, 0, 512, 128);
+            ctx.strokeStyle = colorHex;
+            ctx.lineWidth = 8;
+            ctx.strokeRect(4, 4, 504, 120);
+            ctx.fillStyle = colorHex;
+            ctx.font = 'bold 42px Orbitron, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(title, 256, 58);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = 'bold 24px Noto Sans TC, sans-serif';
+            ctx.fillText(sub, 256, 102);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function buildServiceStations() {
+            const stationConfigs = [
+                { z: -260, side: 1, type: 'GAS', title: 'NEON FUEL 24H', sub: '駛入右側車道自動加油與冷卻', color: '#10b981', hex: 0x10b981 },
+                { z: -580, side: -1, type: 'REST', title: 'APEX REST AREA', sub: '駛入左側休息區換胎/充電/全面檢修', color: '#38bdf8', hex: 0x38bdf8 }
+            ];
+
+            stationConfigs.forEach(cfg => {
+                const group = new THREE.Group();
+                const baseX = cfg.side * (state.roadWidth / 2 + 4.5);
+
+                // 1. 路肩補給專用發光感應區 (玩家靠邊駛入此區域即可自動加油與降溫)
+                const zoneGeo = new THREE.PlaneGeometry(5.5, 36);
+                const zoneMat = new THREE.MeshBasicMaterial({
+                    color: cfg.hex,
+                    transparent: true,
+                    opacity: 0.35,
+                    side: THREE.DoubleSide
+                });
+                const zoneMesh = new THREE.Mesh(zoneGeo, zoneMat);
+                zoneMesh.rotation.x = -Math.PI / 2;
+                zoneMesh.position.set(cfg.side * (state.roadWidth / 2 - 1.8), 0.06, 0);
+                group.add(zoneMesh);
+
+                // 2. 加油站 / 休息站頂棚結構
+                const canopy = new THREE.Mesh(
+                    new THREE.BoxGeometry(9.5, 0.7, 26),
+                    new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.2 })
+                );
+                canopy.position.set(baseX, 5.8, 0);
+                group.add(canopy);
+
+                // 頂棚霓虹光帶
+                const neonTrim = new THREE.Mesh(
+                    new THREE.BoxGeometry(9.7, 0.22, 26.2),
+                    new THREE.MeshBasicMaterial({ color: cfg.hex })
+                );
+                neonTrim.position.set(baseX, 5.55, 0);
+                group.add(neonTrim);
+
+                // 支撐柱與數位加油機 / 休息站商店建築
+                [-9, 0, 9].forEach(pz => {
+                    const pillar = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.55, 5.6, 0.55),
+                        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7 })
+                    );
+                    pillar.position.set(baseX - cfg.side * 2.2, 2.8, pz);
+                    group.add(pillar);
+
+                    const pump = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.9, 2.1, 1.2),
+                        new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: cfg.hex, emissiveIntensity: 0.35 })
+                    );
+                    pump.position.set(baseX - cfg.side * 1.2, 1.05, pz);
+                    group.add(pump);
+                });
+
+                // 休息站便利商店主體
+                const shop = new THREE.Mesh(
+                    new THREE.BoxGeometry(6.5, 4.8, 22),
+                    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.4, metalness: 0.5 })
+                );
+                shop.position.set(baseX + cfg.side * 3.8, 2.4, 0);
+                group.add(shop);
+
+                // 高空大型霓虹招牌
+                const signTex = createStationSignTexture(cfg.title, cfg.sub, cfg.color);
+                const signBoard = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.4, 2.6, 11),
+                    new THREE.MeshBasicMaterial({ map: signTex })
+                );
+                signBoard.position.set(cfg.side * (state.roadWidth / 2 + 0.6), 7.6, -12);
+                group.add(signBoard);
+
+                group.position.z = cfg.z;
+                scene.add(group);
+                serviceStations.push({
+                    group: group,
+                    side: cfg.side,
+                    type: cfg.type
+                });
+            });
+        }
+
+        // --- 7. 構建真實流線造型 AI 交通車隊 (雙門轎跑 & 運動 SUV) ---
+        const laneXPositions = [-6.3, -2.1, 2.1, 6.3];
+        const trafficColors = [0x38bdf8, 0xf43f5e, 0xfbbf24, 0xa855f7, 0x10b981, 0xe2e8f0, 0xf97316];
+
+        function createTrafficCarMesh(colorHex, isSuv) {
+            const carGroup = new THREE.Group();
+
+            const shape = new THREE.Shape();
+            if (isSuv) {
+                shape.moveTo(-2.2, 0.28);
+                shape.quadraticCurveTo(-2.25, 0.68, -1.9, 0.78);
+                shape.lineTo(-1.1, 0.88);
+                shape.quadraticCurveTo(-0.7, 1.48, -0.3, 1.52);
+                shape.lineTo(1.65, 1.48);
+                shape.quadraticCurveTo(2.05, 1.35, 2.15, 0.85);
+                shape.lineTo(2.2, 0.30);
+                shape.closePath();
+            } else {
+                shape.moveTo(-2.25, 0.25);
+                shape.quadraticCurveTo(-2.3, 0.56, -1.85, 0.68);
+                shape.bezierCurveTo(-1.1, 0.82, -0.5, 1.28, 0.2, 1.30);
+                shape.bezierCurveTo(0.95, 1.28, 1.65, 0.94, 2.22, 0.82);
+                shape.lineTo(2.25, 0.28);
+                shape.closePath();
+            }
+
+            const geo = new THREE.ExtrudeGeometry(shape, {
+                steps: 1,
+                depth: 1.66,
+                bevelEnabled: true,
+                bevelThickness: 0.14,
+                bevelSize: 0.12,
+                bevelSegments: 6,
+                curveSegments: 16
+            });
+            geo.center();
+            geo.rotateY(Math.PI / 2);
+
+            const mat = new THREE.MeshPhysicalMaterial({
+                color: colorHex,
+                metalness: 0.65,
+                roughness: 0.22,
+                clearcoat: 0.85
+            });
+            const body = new THREE.Mesh(geo, mat);
+            body.position.y = isSuv ? 0.84 : 0.72;
+            body.castShadow = true;
+            carGroup.add(body);
+
+            // 深色車窗
+            const winMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(1.52, isSuv ? 0.48 : 0.38, isSuv ? 2.35 : 1.95),
+                new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.9, roughness: 0.1 })
+            );
+            winMesh.position.set(0, isSuv ? 1.24 : 1.05, 0.15);
+            carGroup.add(winMesh);
+
+            // 紅色 LED 尾燈組
+            const tailLight = new THREE.Mesh(
+                new THREE.BoxGeometry(1.68, 0.12, 0.1),
+                new THREE.MeshBasicMaterial({ color: 0xff1144 })
+            );
+            tailLight.position.set(0, isSuv ? 0.92 : 0.78, 2.22);
+            carGroup.add(tailLight);
+
+            // 四顆立體輪胎
+            const tireMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.8 });
+            [[-0.92, 0.4, -1.35], [0.92, 0.4, -1.35], [-0.92, 0.4, 1.35], [0.92, 0.4, 1.35]].forEach(wp => {
+                const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.28, 16), tireMat);
+                wheel.rotation.z = Math.PI / 2;
+                wheel.position.set(wp[0], wp[1], wp[2]);
+                carGroup.add(wheel);
+            });
+
+            return carGroup;
+        }
+
+        function initTrafficPool() {
+            for (let i = 0; i < 18; i++) {
+                const color = trafficColors[i % trafficColors.length];
+                const isSuv = i % 3 === 0;
+                const mesh = createTrafficCarMesh(color, isSuv);
+                scene.add(mesh);
+                trafficCars.push({
+                    mesh: mesh,
+                    lane: i % 4,
+                    speed: 0.75 + Math.random() * 0.45,
+                    nearMissed: false
+                });
+            }
+            resetTrafficPositions();
+        }
+
+        // 智慧防重疊生成座標 (確保車道間距均勻、永遠有車流且不會互相卡死)
+        function getSafeSpawnZ(baseZ) {
+            let candidateZ = baseZ;
+            for (let attempt = 0; attempt < 10; attempt++) {
+                const tooClose = trafficCars.some(c => Math.abs(c.mesh.position.z - candidateZ) < 16);
+                if (!tooClose) break;
+                candidateZ -= 18;
+            }
+            return candidateZ;
+        }
+
+        function resetTrafficPositions() {
+            trafficCars.forEach((car, idx) => {
+                car.lane = (idx + Math.floor(Math.random() * 2)) % 4;
+                car.mesh.position.x = laneXPositions[car.lane];
+                car.mesh.position.z = -45 - idx * 24 - Math.random() * 8;
+                car.speed = 0.75 + Math.random() * 0.45;
+                car.nearMissed = false;
+            });
+        }
+
+        function initSpeedLines3D() {
+            const lineGeo = new THREE.BoxGeometry(0.04, 0.04, 5.5);
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0x00f3ff, transparent: true, opacity: 0.45 });
+            for (let i = 0; i < 36; i++) {
+                const line = new THREE.Mesh(lineGeo, lineMat);
+                line.position.set(
+                    (Math.random() - 0.5) * 28,
+                    1.0 + Math.random() * 8,
+                    -Math.random() * 140
+                );
+                line.visible = false;
+                scene.add(line);
+                speedLines3D.push(line);
+            }
+        }
+
+        // 初始化警車追緝車隊 (含紅藍交替爆閃警示燈)
+        function initPolicePool() {
+            for (let i = 0; i < 2; i++) {
+                const policeGroup = createTrafficCarMesh(0x0f172a, false);
+                // 白色警車車門塗裝條
+                const doorStripe = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.76, 0.35, 1.6),
+                    new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+                );
+                doorStripe.position.set(0, 0.65, 0);
+                policeGroup.add(doorStripe);
+
+                // 車頂紅藍警燈架
+                const redLight = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 0.14, 0.22),
+                    new THREE.MeshBasicMaterial({ color: 0xff0033 })
+                );
+                redLight.position.set(-0.35, 1.38, 0.1);
+                policeGroup.add(redLight);
+
+                const blueLight = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 0.14, 0.22),
+                    new THREE.MeshBasicMaterial({ color: 0x0088ff })
+                );
+                blueLight.position.set(0.35, 1.38, 0.1);
+                policeGroup.add(blueLight);
+
+                policeGroup.visible = false;
+                scene.add(policeGroup);
+                policeCars.push({
+                    mesh: policeGroup,
+                    redLight: redLight,
+                    blueLight: blueLight,
+                    targetX: i === 0 ? -2.1 : 2.1,
+                    zOffset: 18 + i * 8
+                });
+            }
+        }
+
+        // 初始化動態天氣 3D 雨滴系統
+        function initRainSystem() {
+            const rainCount = 900;
+            rainGeo = new THREE.BufferGeometry();
+            const positions = new Float32Array(rainCount * 3);
+            for (let i = 0; i < rainCount; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 36;
+                positions[i * 3 + 1] = Math.random() * 24;
+                positions[i * 3 + 2] = -Math.random() * 140 + 15;
+            }
+            rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const rainMat = new THREE.PointsMaterial({
+                color: 0x93c5fd,
+                size: 0.18,
+                transparent: true,
+                opacity: 0.0
+            });
+            rainSystem = new THREE.Points(rainGeo, rainMat);
+            scene.add(rainSystem);
+        }
+
+        // --- 8. 遊戲流程與物理更新邏輯 ---
+        function resetAllInputs() {
+            keys.up = false;
+            keys.down = false;
+            keys.left = false;
+            keys.right = false;
+            keys.nitro = false;
+            state.touchSteerAnalog = 0;
+            const indicator = document.getElementById('touch-indicator');
+            if (indicator) indicator.classList.add('hidden');
+        }
+
+        function startGame() {
+            initAudio();
+            resetAllInputs();
+            state.isPlaying = true;
+            state.isGameOver = false;
+            state.isNitroActive = false;
+            state.speed = 0.18; // 更寫實的低速起步
+            state.nitro = 100;
+            state.fuel = 100;
+            state.engineTemp = 82;
+            state.tireHealth = 100;
+            state.isBlowout = false;
+            state.manualGear = 1;
+            state.rpm = 1200;
+            state.wantedLevel = 0;
+            state.wantedTimer = 0;
+            state.isRefueling = false;
+            state.playerX = 0;
+            state.playerVX = 0;
+            state.score = 0;
+            state.distance = 0;
+            state.elapsedTime = 0;
+            state.nearMissCount = 0;
+
+            playerCar.position.set(0, 0, 0);
+            playerCar.rotation.set(0, 0, 0);
+            nitroFlames.forEach(f => f.visible = false);
+            policeCars.forEach(p => { p.mesh.visible = false; p.zOffset = 22; });
+            const speedLinesEl = document.getElementById('speed-lines');
+            if (speedLinesEl) speedLinesEl.style.opacity = '0';
+            const statusAlertEl = document.getElementById('status-alert');
+            if (statusAlertEl) statusAlertEl.classList.add('hidden');
+            resetTrafficPositions();
+
+            if (serviceStations.length >= 2) {
+                serviceStations[0].group.position.z = -240;
+                serviceStations[1].group.position.z = -560;
+            }
+
+            document.getElementById('overlay-screen').classList.add('hidden');
+            document.getElementById('gameover-stats').classList.add('hidden');
+
+            // 啟動遊戲時顯示中上方操作與休息站提示膠囊，6 秒後自動收起
+            const hintBanner = document.getElementById('top-hint-banner');
+            if (hintBanner) {
+                hintBanner.classList.remove('hidden', 'opacity-0');
+                clearTimeout(hintBanner.hideTimer);
+                hintBanner.hideTimer = setTimeout(() => {
+                    hintBanner.classList.add('opacity-0');
+                    setTimeout(() => hintBanner.classList.add('hidden'), 500);
+                }, 6000);
+            }
+        }
+
+        function updatePhysics(dt) {
+            if (!state.isPlaying) return;
+
+            state.elapsedTime += dt;
+
+            // 0. 動態天氣自動輪替與雨滴動畫
+            if (state.autoWeather) {
+                state.weatherTimer += dt;
+                if (state.weatherTimer >= 28) {
+                    state.weatherTimer = 0;
+                    state.weatherIdx = (state.weatherIdx + 1) % WEATHER_MODES.length;
+                    applyWeatherVisuals();
+                }
+            }
+            if (rainSystem && state.weatherIdx > 0) {
+                const posAttr = rainGeo.attributes.position;
+                for (let i = 0; i < posAttr.count; i++) {
+                    let y = posAttr.getY(i) - 32 * dt;
+                    let z = posAttr.getZ(i) + (15 + state.speed * 45) * dt;
+                    if (y < 0) y = 24;
+                    if (z > 15) z = -125;
+                    posAttr.setY(i, y);
+                    posAttr.setZ(i, z);
+                }
+                posAttr.needsUpdate = true;
+            }
+
+            const carSpec = CAR_MODELS[state.carModel];
+            const weatherSpec = WEATHER_MODES[state.weatherIdx];
+            const engineBonus = 1 + (state.upgrades.engine - 1) * 0.09;
+            const tireBonus = 1 + (state.upgrades.tires - 1) * 0.08;
+            const brakeBonus = 1 + (state.upgrades.brakes - 1) * 0.12;
+            const coolBonus = 1 - (state.upgrades.cooling - 1) * 0.12;
+            const nitroBonus = 1 + (state.upgrades.nitro - 1) * 0.12;
+
+            // 1. 氮氣狀態判定 (引擎嚴重過熱或沒油時無法開啟氮氣)
+            const isOverheated = !carSpec.isEV && state.engineTemp >= 118;
+            if (keys.nitro && state.nitro > 1.5 && state.speed > 0.3 && state.fuel > 0 && !isOverheated) {
+                state.isNitroActive = true;
+                state.nitro = Math.max(0, state.nitro - (24 / nitroBonus) * dt);
+            } else {
+                state.isNitroActive = false;
+                state.nitro = Math.min(100, state.nitro + 6.5 * nitroBonus * dt);
+            }
+
+            // 2. 更寫實的漸進加速度曲線 + 手排/自排變速箱與超轉斷油模擬
+            const heatPenalty = isOverheated ? 0.65 : 1.0;
+            const blowoutPenalty = state.isBlowout ? 0.48 : 1.0;
+            const effectiveMax = ((state.isNitroActive ? state.nitroMaxSpeed : state.maxSpeed) + carSpec.topSpeedBonus) * engineBonus * heatPenalty * blowoutPenalty;
+            const speedRatio = Math.min(1, state.speed / Math.max(0.5, effectiveMax));
+
+            // 計算轉速 (RPM) 與手排檔位扭力倍率
+            let gearTorqueMult = 1.0;
+            state.revLimiterFlash = false;
+            if (state.transmission === 'MT' && !carSpec.isEV) {
+                const gearMaxSpeed = (state.manualGear / 6) * effectiveMax;
+                const gearRatio = state.speed / Math.max(0.25, gearMaxSpeed);
+                state.rpm = Math.min(9200, Math.max(1100, 1200 + gearRatio * 7400));
+
+                if (state.rpm >= 8600) {
+                    // 超轉紅線斷油保護，排氣管噴出回火火焰！
+                    gearTorqueMult = 0.05;
+                    state.revLimiterFlash = true;
+                } else if (gearRatio < 0.45 && state.manualGear > 2) {
+                    // 高檔低速拖檔，扭力疲軟
+                    gearTorqueMult = 0.55;
+                } else if (gearRatio >= 0.65 && gearRatio <= 0.92) {
+                    // 最佳甜區轉速扭力爆發
+                    gearTorqueMult = 1.25;
+                }
+            } else {
+                const autoGearProgress = (speedRatio * 6) % 1;
+                state.rpm = state.speed < 0.05 ? 1000 : Math.round(2200 + autoGearProgress * 6200);
+            }
+
+            if (state.fuel <= 0) {
+                state.speed -= 0.42 * dt;
+                if (state.speed <= 0.02) {
+                    triggerGameOver(carSpec.isEV ? "BATTERY DEPLETED" : "OUT OF FUEL", "能源已完全耗盡！請記得駛入路邊充電/加油站或休息站進行補給。");
+                    return;
+                }
+            } else if (keys.up || state.isNitroActive) {
+                // 寫實漸進加速：調降基礎加速度，模擬真實重量慣性與高速空氣阻力
+                const baseAccel = (state.isNitroActive ? 0.72 * nitroBonus : 0.42) * carSpec.accelMult * engineBonus;
+                const torqueCurve = Math.max(0.14, 1.0 - Math.pow(speedRatio, 1.45) * 0.82);
+                state.speed += baseAccel * torqueCurve * gearTorqueMult * heatPenalty * dt;
+            } else if (keys.down) {
+                // 擬真碟煞減速度 (受天氣濕滑抓地力與輪胎壽命影響)
+                const brakeGrip = weatherSpec.grip * (0.5 + 0.5 * (state.tireHealth / 100));
+                state.speed -= 1.25 * brakeBonus * brakeGrip * dt;
+            } else {
+                const drag = 0.14 + speedRatio * 0.28;
+                state.speed -= drag * dt;
+            }
+            state.speed = Math.max(0.0, Math.min(effectiveMax, state.speed));
+
+            // 3. 擬真油/電消耗系統
+            if (state.speed > 0.05 && !state.isRefueling) {
+                const fuelBurnRate = (0.35 + Math.pow(state.speed, 1.35) * 0.28) * (state.isNitroActive ? 2.0 : 1.0);
+                state.fuel = Math.max(0, state.fuel - fuelBurnRate * dt);
+            }
+
+            // 4. 擬真引擎溫度動態模擬 (電動超跑 EV 不會過熱)
+            if (carSpec.isEV) {
+                state.engineTemp = 42 + (state.speed / 3.5) * 12;
+            } else {
+                const targetTemp = 82 + (state.speed / 3.2) * 28 * carSpec.heatRate * coolBonus + (state.isNitroActive ? 22 : 0) - (state.isRefueling ? 35 : 0);
+                const tempRate = targetTemp > state.engineTemp ? 2.6 : 2.2;
+                state.engineTemp += (targetTemp - state.engineTemp) * tempRate * 0.18 * dt;
+                state.engineTemp = Math.max(65, Math.min(132, state.engineTemp));
+            }
+
+            // 5. 輪胎磨耗與爆胎系統 (高速急轉或重煞加速磨損，雨天磨損較慢但抓地力低)
+            const lateralLoad = Math.abs(state.playerVX) * state.speed;
+            const brakeLoad = keys.down && state.speed > 0.8 ? (state.speed * 1.4) / brakeBonus : 0;
+            if (!state.isRefueling && state.speed > 0.2) {
+                const wear = (0.12 + lateralLoad * 0.16 + brakeLoad * 0.22) * carSpec.tireWearRate / tireBonus;
+                state.tireHealth = Math.max(0, state.tireHealth - wear * dt);
+                if (state.tireHealth <= 0 && !state.isBlowout) {
+                    state.isBlowout = true;
+                    showComboBadge("💥 輪胎爆胎！抓地力驟降，請進左側休息站換胎！");
+                }
+            }
+
+            // 綜合抓地力計算 (天氣 * 車款特性 * 改裝輪胎 * 輪胎剩餘壽命)
+            const tireGripFactor = state.isBlowout ? 0.38 : (0.55 + 0.45 * (state.tireHealth / 100));
+            const totalGrip = weatherSpec.grip * carSpec.gripMult * tireBonus * tireGripFactor;
+
+            // 橫向轉向物理 (受抓地力與車重影響)
+            const steerSensitivity = state.steerSensitivity * Math.min(1.3, totalGrip);
+            if (Math.abs(state.touchSteerAnalog) > 0.02) {
+                state.playerVX += state.touchSteerAnalog * steerSensitivity * 1.15 * dt;
+            } else {
+                if (keys.left) state.playerVX -= steerSensitivity * dt;
+                if (keys.right) state.playerVX += steerSensitivity * dt;
+            }
+
+            // 雨天或輪胎磨損時橫向慣性滑移增加
+            const dampingBase = state.weatherIdx === 1 || state.tireHealth < 30 ? 0.015 : 0.0012;
+            state.playerVX *= Math.pow(dampingBase, dt);
+            state.playerX += state.playerVX * dt;
+            const maxBoundary = state.roadWidth / 2 - 1.35;
+            if (state.playerX < -maxBoundary) {
+                state.playerX = -maxBoundary;
+                state.playerVX = 0;
+            } else if (state.playerX > maxBoundary) {
+                state.playerX = maxBoundary;
+                state.playerVX = 0;
+            }
+
+            // 更新玩家車輛位置、車身側傾與輪胎轉動
+            playerCar.position.x = state.playerX;
+            playerCar.rotation.z = -state.playerVX * 0.028;
+            playerCar.rotation.y = -state.playerVX * 0.018;
+
+            wheelMeshes.forEach((w, idx) => {
+                w.children[0].rotation.x -= state.speed * 18 * dt;
+                w.children[1].rotation.x -= state.speed * 18 * dt;
+                if (idx < 2) {
+                    w.rotation.y = -state.playerVX * 0.032;
+                }
+            });
+
+            // 氮氣與手排超轉斷油排氣管火焰特效
+            nitroFlames.forEach(flame => {
+                flame.visible = state.isNitroActive || state.revLimiterFlash;
+                if (flame.visible) {
+                    flame.scale.z = (state.revLimiterFlash ? 0.45 : 0.8) + Math.random() * 0.75;
+                }
+            });
+
+            const speedLinesOverlay = document.getElementById('speed-lines');
+            speedLinesOverlay.style.opacity = (state.isNitroActive || state.speed > 2.4) ? '1' : '0';
+
+            speedLines3D.forEach(line => {
+                line.visible = state.isNitroActive || state.speed > 2.5;
+                if (line.visible) {
+                    line.position.z += state.speed * 95 * dt;
+                    if (line.position.z > 10) {
+                        line.position.z = -140 - Math.random() * 40;
+                    }
+                }
+            });
+
+            // 滾動道路與建築群
+            const moveZ = state.speed * 60 * dt;
+            roadSegments.forEach(seg => {
+                seg.position.z += moveZ;
+                if (seg.position.z > 40) {
+                    seg.position.z -= 16 * 40;
+                }
+            });
+
+            // 6. 更新加油站與休息站位置，並檢測玩家是否駛入補給車道 (休息站可一併換新胎)
+            let currentlyRefueling = false;
+            let activeStationType = '';
+            serviceStations.forEach(st => {
+                st.group.position.z += moveZ;
+                if (st.group.position.z > 45) {
+                    st.group.position.z -= 640;
+                }
+
+                const inZRange = Math.abs(st.group.position.z) < 20;
+                const inLaneRange = (st.side === 1 && state.playerX > 4.2) || (st.side === -1 && state.playerX < -4.2);
+                if (inZRange && inLaneRange) {
+                    currentlyRefueling = true;
+                    activeStationType = st.type;
+                    state.fuel = Math.min(100, state.fuel + (carSpec.isEV ? 24 : 38) * dt);
+                    state.engineTemp = Math.max(65, state.engineTemp - 24 * dt);
+                    state.nitro = Math.min(100, state.nitro + 30 * dt);
+                    if (st.type === 'REST') {
+                        state.tireHealth = Math.min(100, state.tireHealth + 45 * dt);
+                        if (state.tireHealth >= 40) state.isBlowout = false;
+                    }
+                }
+            });
+            state.isRefueling = currentlyRefueling;
+
+            // 7. 警車追緝系統 (超速 > 210 km/h 或危險超車會累積通緝星級)
+            const kmh = state.speed * 100;
+            if (kmh > 210) {
+                state.wantedLevel = Math.min(5, state.wantedLevel + 0.14 * dt);
+                state.wantedTimer = 8.0;
+            } else if (state.wantedLevel > 0) {
+                state.wantedTimer -= dt;
+                if (state.wantedTimer <= 0) {
+                    const prevStars = Math.ceil(state.wantedLevel);
+                    state.wantedLevel = Math.max(0, state.wantedLevel - 0.35 * dt);
+                    if (prevStars > 0 && state.wantedLevel === 0) {
+                        state.credits += 800;
+                        showComboBadge("🚓 成功甩開警車追緝！獲得賞金 +800 CR");
+                    }
+                }
+            }
+
+            // 更新 3D 警車包夾行為與紅藍交替爆閃警燈
+            const activeStars = Math.ceil(state.wantedLevel);
+            const flashRed = Math.floor(state.elapsedTime * 10) % 2 === 0;
+            policeCars.forEach((p, idx) => {
+                const shouldShow = activeStars >= (idx === 0 ? 1 : 3);
+                p.mesh.visible = shouldShow;
+                if (shouldShow) {
+                    p.redLight.visible = flashRed;
+                    p.blueLight.visible = !flashRed;
+                    // 警車從後方逼近並試圖左右包夾玩家
+                    const targetZ = idx === 0 ? 7.5 : -6.5;
+                    p.zOffset += (targetZ - p.zOffset) * 1.4 * dt;
+                    p.mesh.position.z = p.zOffset + Math.sin(state.elapsedTime * 2 + idx) * 1.5;
+
+                    const flankX = Math.max(-7.2, Math.min(7.2, state.playerX + (idx === 0 ? -2.6 : 2.6)));
+                    p.mesh.position.x += (flankX - p.mesh.position.x) * 2.5 * dt;
+
+                    // 若被警車貼身逼停 (車速低於 60 km/h 且警車在旁) 則被逮捕
+                    if (kmh < 55 && Math.abs(p.mesh.position.z) < 5.5 && Math.abs(p.mesh.position.x - state.playerX) < 3.2) {
+                        triggerGameOver("BUSTED BY POLICE", "超速遭到賽博警車包夾攔截！保持高速甩開警車才能逃脫。");
+                        return;
+                    }
+                }
+            });
+
+            // 更新頂部動態系統警示橫幅
+            const alertEl = document.getElementById('status-alert');
+            if (alertEl) {
+                if (state.isRefueling) {
+                    alertEl.classList.remove('hidden');
+                    alertEl.className = 'fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full glass-panel border border-emerald-400 text-emerald-300 text-xs sm:text-sm font-black tracking-wider shadow-lg';
+                    alertEl.innerText = activeStationType === 'GAS'
+                        ? '⛽ 加油站補給中：油量補充 • 引擎冷卻 • 氮氣充填！'
+                        : '🛠️ 休息站檢修中：換裝新胎 • 充電/加油 • 引擎降溫！';
+                } else if (state.isBlowout) {
+                    alertEl.classList.remove('hidden');
+                    alertEl.className = 'fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full glass-panel border border-rose-500 text-rose-400 text-xs sm:text-sm font-black tracking-wider shadow-lg animate-pulse';
+                    alertEl.innerText = '💥 警告：輪胎已爆胎！轉向失控且極速受限，請立即靠左駛入休息站換胎！';
+                } else if (activeStars > 0) {
+                    alertEl.classList.remove('hidden');
+                    alertEl.className = 'fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full glass-panel border border-blue-500 text-cyan-300 text-xs sm:text-sm font-black tracking-wider shadow-lg animate-pulse';
+                    alertEl.innerText = `🚨 警車追緝中 (${'★'.repeat(activeStars)})！切勿減速至 60 km/h 以下，或降至 210 以下擺脫追蹤！`;
+                } else if (state.engineTemp >= 118) {
+                    alertEl.classList.remove('hidden');
+                    alertEl.className = 'fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full glass-panel border border-rose-500 text-rose-400 text-xs sm:text-sm font-black tracking-wider shadow-lg animate-pulse';
+                    alertEl.innerText = `🌡️ 警告：引擎過熱 (${Math.round(state.engineTemp)}°C)！動力受限，請鬆開氮氣或駛入休息站！`;
+                } else if (state.fuel <= 20) {
+                    alertEl.classList.remove('hidden');
+                    alertEl.className = 'fixed top-20 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-full glass-panel border border-amber-400 text-amber-300 text-xs sm:text-sm font-black tracking-wider shadow-lg animate-pulse';
+                    alertEl.innerText = `⚠️ 低能源警告 (${Math.round(state.fuel)}%)！請注意路邊加油站或休息站！`;
+                } else {
+                    alertEl.classList.add('hidden');
+                }
+            }
+
+            // 更新 AI 車流與碰撞/危險超車判定
+            let hasVisibleFrontCar = false;
+            for (let i = 0; i < trafficCars.length; i++) {
+                const car = trafficCars[i];
+                const relSpeed = (state.speed - car.speed) * 60 * dt;
+                car.mesh.position.z += relSpeed;
+
+                if (car.mesh.position.z < 5 && car.mesh.position.z > -260) {
+                    hasVisibleFrontCar = true;
+                }
+
+                const dx = Math.abs(car.mesh.position.x - playerCar.position.x);
+                const dz = Math.abs(car.mesh.position.z - playerCar.position.z);
+
+                // 1. 精準核心實體碰撞箱 (縮小判定範圍，允許貼身鑽車縫)
+                if (dx < 1.32 && dz < 3.15) {
+                    triggerGameOver();
+                    return;
+                }
+
+                // 2. 極限擦邊保護：若只是車身後照鏡輕微擦到邊緣 (1.32 <= dx < 1.62)，彈開並扣少許速度而不直接判死
+                if (dx >= 1.32 && dx < 1.62 && dz < 3.05) {
+                    const pushDir = playerCar.position.x >= car.mesh.position.x ? 1 : -1;
+                    state.playerX += pushDir * 0.35;
+                    state.playerVX = pushDir * 4.5;
+                    state.speed *= 0.92;
+                    if (audioInitialized && state.audioEnabled && shiftSynth) {
+                        try { shiftSynth.triggerAttackRelease("32n"); } catch (e) {}
+                    }
+                }
+
+                // 3. 危險超車 (Near Miss) 獎勵判定 (放寬側向觸發範圍至 3.8，更容易觸發極限超車)
+                if (!car.nearMissed && car.mesh.position.z > 2.2 && car.mesh.position.z < 8.5 && dx < 3.8 && state.speed > 1.3) {
+                    car.nearMissed = true;
+                    state.nearMissCount++;
+                    state.score += 500;
+                    state.credits += 150;
+                    state.nitro = Math.min(100, state.nitro + 18);
+                    state.wantedLevel = Math.min(5, state.wantedLevel + 0.5);
+                    state.wantedTimer = 9.0;
+                    showComboBadge("🔥 極限超車 +500 分 | +150 CR!");
+                }
+
+                // 危險超車 (Near Miss) 獎勵判定 (獲得分數、氮氣、改裝金幣並增加通緝度)
+                if (!car.nearMissed && car.mesh.position.z > 2.5 && car.mesh.position.z < 8.0 && dx < 3.3 && state.speed > 1.5) {
+                    car.nearMissed = true;
+                    state.nearMissCount++;
+                    state.score += 500;
+                    state.credits += 150;
+                    state.nitro = Math.min(100, state.nitro + 18);
+                    state.wantedLevel = Math.min(5, state.wantedLevel + 0.6);
+                    state.wantedTimer = 9.0;
+                    showComboBadge("🔥 危險超車 +500 分 | +150 CR!");
+                }
+
+                // 回收並重新生成前方車流
+                if (car.mesh.position.z > 25 || car.mesh.position.z < -440) {
+                    car.lane = Math.floor(Math.random() * 4);
+                    car.mesh.position.x = laneXPositions[car.lane];
+                    car.mesh.position.z = getSafeSpawnZ(-260 - Math.random() * 120);
+                    car.speed = 0.70 + Math.random() * 0.55;
+                    car.nearMissed = false;
+                }
+            }
+
+            // 保底車流機制：若前方視野暫時空曠，立即在前方生成車輛
+            if (!hasVisibleFrontCar && trafficCars.length > 0) {
+                const rescueCar = trafficCars[0];
+                rescueCar.lane = Math.floor(Math.random() * 4);
+                rescueCar.mesh.position.x = laneXPositions[rescueCar.lane];
+                rescueCar.mesh.position.z = -140;
+                rescueCar.speed = 0.85;
+                rescueCar.nearMissed = false;
+            }
+
+            // 累加距離、分數與改裝金幣
+            const kmDelta = (state.speed * 100 / 3600) * dt * 2.5;
+            state.distance += kmDelta;
+            const scoreGain = state.speed * 120 * dt * (state.isNitroActive ? 2 : 1) * (1 + Math.ceil(state.wantedLevel) * 0.25);
+            state.score += scoreGain;
+            state.credits += scoreGain * 0.12;
+
+            // 多人連線狀態廣播與遠端車輛平滑內插更新
+            updateMultiplayer(dt);
+        }
+
+        // 危險超車與系統事件徽章提示
+        let comboBadgeTimeout = null;
+        function showComboBadge(text) {
+            const badge = document.getElementById('combo-badge');
+            if (!badge) return;
+            badge.innerText = text;
+            badge.classList.remove('hidden');
+            clearTimeout(comboBadgeTimeout);
+            comboBadgeTimeout = setTimeout(() => {
+                badge.classList.add('hidden');
+            }, 2200);
+        }
+
+        // 手排變速箱升檔與降檔
+        function shiftGear(delta) {
+            if (state.transmission !== 'MT' || CAR_MODELS[state.carModel].isEV) return;
+            const nextGear = Math.max(1, Math.min(6, state.manualGear + delta));
+            if (nextGear !== state.manualGear) {
+                state.manualGear = nextGear;
+                playShiftSound();
+            }
+        }
+
+        // 撞車、耗盡能源或被警車攔截的遊戲結束處理（防重複觸發鎖）
+        function triggerGameOver(customTitle, customSubtitle) {
+            if (state.isGameOver) return;
+            state.isGameOver = true;
+            state.isPlaying = false;
+            state.isNitroActive = false;
+            state.speed = 0;
+            resetAllInputs();
+
+            nitroFlames.forEach(f => f.visible = false);
+            const speedLinesEl = document.getElementById('speed-lines');
+            if (speedLinesEl) speedLinesEl.style.opacity = '0';
+            const alertEl = document.getElementById('status-alert');
+            if (alertEl) alertEl.classList.add('hidden');
+
+            if (audioInitialized && state.audioEnabled) {
+                try {
+                    if (engineGain) engineGain.gain.rampTo(0, 0.05);
+                    if (crashSynth) crashSynth.triggerAttackRelease("8n");
+                } catch (e) {}
+            }
+
+            const titleEl = document.getElementById('overlay-title');
+            const subEl = document.getElementById('overlay-subtitle');
+            const statsEl = document.getElementById('gameover-stats');
+            const startBtn = document.getElementById('btn-start');
+
+            if (titleEl) titleEl.innerText = customTitle || "SYSTEM CRASHED";
+            if (subEl) subEl.innerText = customSubtitle || "發生高速碰撞！車體受損嚴重，請調整路線再次挑戰。";
+            if (statsEl) {
+                statsEl.classList.remove('hidden');
+                document.getElementById('final-score').innerText = Math.floor(state.score).toLocaleString();
+                document.getElementById('final-dist').innerText = state.distance.toFixed(2) + " km";
+                document.getElementById('final-nearmiss').innerText = state.nearMissCount + " 次";
+            }
+            if (startBtn) startBtn.innerText = "重新挑戰 / RESTART";
+
+            document.getElementById('overlay-screen')?.classList.remove('hidden');
+        }
+
+        // --- 8.5 PeerJS 點對點多人連線與 3D 遠端賽車同步引擎 ---
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 5; i++) {
+                code += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return code;
+        }
+
+        function createPlayerNameSprite(name, speedKmh) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = 'rgba(8, 13, 26, 0.78)';
+            ctx.beginPath();
+            ctx.roundRect(32, 16, 448, 96, 24);
+            ctx.fill();
+
+            ctx.strokeStyle = '#00f3ff';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            ctx.fillStyle = '#00f3ff';
+            ctx.font = 'bold 34px Orbitron, Noto Sans TC, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(name, 256, 58);
+
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = 'bold 26px Orbitron, sans-serif';
+            ctx.fillText(`${Math.round(speedKmh)} KM/H`, 256, 94);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(4.2, 1.05, 1);
+            sprite.position.set(0, 2.35, 0);
+            return { sprite, canvas, ctx, tex };
+        }
+
+        function updatePlayerNameSprite(pData) {
+            if (!pData.spriteObj) return;
+            const { ctx, tex } = pData.spriteObj;
+            ctx.clearRect(0, 0, 512, 128);
+
+            ctx.fillStyle = 'rgba(8, 13, 26, 0.78)';
+            ctx.beginPath();
+            ctx.roundRect(32, 16, 448, 96, 24);
+            ctx.fill();
+
+            ctx.strokeStyle = pData.isNitro ? '#ff0080' : '#00f3ff';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 34px Orbitron, Noto Sans TC, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(pData.name || 'RACER', 256, 58);
+
+            ctx.fillStyle = pData.isNitro ? '#ff0080' : '#38bdf8';
+            ctx.font = 'bold 26px Orbitron, sans-serif';
+            ctx.fillText(`${Math.round((pData.speed || 0) * 100)} KM/H`, 256, 94);
+
+            tex.needsUpdate = true;
+        }
+
+        function buildRemotePlayerMesh(pData) {
+            const group = new THREE.Group();
+            const isSuv = pData.carModel === 'muscle';
+            const carMesh = createTrafficCarMesh(pData.colorHex || 0x00f3ff, isSuv);
+
+            // 套用對方的塗裝貼圖
+            const liveryTex = createCarLiveryTexture(pData.colorHex || 0x00f3ff, pData.livery || 'stripes');
+            if (carMesh.children[0] && carMesh.children[0].material) {
+                carMesh.children[0].material.map = liveryTex;
+                carMesh.children[0].material.color.setHex(0xffffff);
+                carMesh.children[0].material.needsUpdate = true;
+            }
+            group.add(carMesh);
+
+            // 氮氣尾焰
+            const flameGeo = new THREE.ConeGeometry(0.14, 1.3, 10);
+            flameGeo.rotateX(Math.PI / 2);
+            const flameMat = new THREE.MeshBasicMaterial({ color: 0xff0080, transparent: true, opacity: 0.9 });
+            const flameLeft = new THREE.Mesh(flameGeo, flameMat);
+            flameLeft.position.set(-0.45, 0.36, 2.8);
+            flameLeft.visible = false;
+            const flameRight = new THREE.Mesh(flameGeo, flameMat);
+            flameRight.position.set(0.45, 0.36, 2.8);
+            flameRight.visible = false;
+            group.add(flameLeft);
+            group.add(flameRight);
+
+            // 懸浮 3D 暱稱與即時時速銘牌
+            const spriteObj = createPlayerNameSprite(pData.name, (pData.speed || 0) * 100);
+            group.add(spriteObj.sprite);
+
+            scene.add(group);
+            pData.mesh = group;
+            pData.flames = [flameLeft, flameRight];
+            pData.spriteObj = spriteObj;
+            pData.visualX = pData.x || 0;
+            pData.visualZ = 0;
+        }
+
+        function removeRemotePlayer(peerId) {
+            const pData = mp.remotePlayers.get(peerId);
+            if (pData) {
+                if (pData.mesh) scene.remove(pData.mesh);
+                mp.remotePlayers.delete(peerId);
+            }
+            mp.connections.delete(peerId);
+            refreshMultiplayerUI();
+        }
+
+        function getMySyncPayload() {
+            return {
+                type: 'STATE',
+                id: mp.myId,
+                name: mp.myName,
+                carModel: state.carModel,
+                colorHex: state.carColorHex,
+                livery: state.carLivery,
+                x: state.playerX,
+                vx: state.playerVX,
+                distance: state.distance,
+                speed: state.speed,
+                isNitro: state.isNitroActive,
+                score: Math.floor(state.score),
+                isPlaying: state.isPlaying
+            };
+        }
+
+        function handleIncomingData(conn, data) {
+            if (!data || typeof data !== 'object') return;
+
+            if (data.type === 'PING') {
+                conn.send({ type: 'PONG', ts: data.ts });
+                return;
+            }
+            if (data.type === 'PONG') return;
+
+            if (data.type === 'STATE') {
+                upsertRemotePlayer(data);
+                // 若我是 Host，將此玩家的狀態轉發給其他所有連線中的 Client（星狀拓撲多人同步）
+                if (mp.isHost) {
+                    mp.connections.forEach((otherConn, otherPeerId) => {
+                        if (otherPeerId !== data.id && otherConn.open) {
+                            otherConn.send(data);
+                        }
+                    });
+                }
+            } else if (data.type === 'ROSTER' && Array.isArray(data.players)) {
+                data.players.forEach(p => {
+                    if (p.id !== mp.myId) {
+                        upsertRemotePlayer(p);
+                    }
+                });
+            }
+        }
+
+        function upsertRemotePlayer(data) {
+            if (!data.id || data.id === mp.myId) return;
+            let pData = mp.remotePlayers.get(data.id);
+            const needRebuild = pData && (pData.carModel !== data.carModel || pData.colorHex !== data.colorHex || pData.livery !== data.livery);
+
+            if (!pData) {
+                pData = { ...data, lastSeen: performance.now() };
+                mp.remotePlayers.set(data.id, pData);
+                buildRemotePlayerMesh(pData);
+                showComboBadge(`🌐 車手 ${data.name} 加入了賽道！`);
+                refreshMultiplayerUI();
+            } else {
+                const nameChanged = pData.name !== data.name;
+                Object.assign(pData, data);
+                pData.lastSeen = performance.now();
+                if (needRebuild) {
+                    if (pData.mesh) scene.remove(pData.mesh);
+                    buildRemotePlayerMesh(pData);
+                } else if (nameChanged) {
+                    updatePlayerNameSprite(pData);
+                    refreshMultiplayerUI();
+                }
+            }
+        }
+
+        function createMultiplayerRoom() {
+            if (typeof Peer === 'undefined') {
+                setMpStatus('錯誤：PeerJS 連線模組載入失敗，請檢查網路連線。', true);
+                return;
+            }
+            disconnectMultiplayer(true);
+            const inputName = document.getElementById('mp-nickname-input').value.trim();
+            if (inputName) mp.myName = inputName;
+
+            const code = generateRoomCode();
+            const peerId = 'NEONAPEX-' + code;
+            setMpStatus('正在建立加密 P2P 房間...', false);
+
+            let peer;
+            try {
+                peer = new Peer(peerId, { debug: 0 });
+            } catch (err) {
+                setMpStatus('目前預覽沙盒封鎖 WebSocket (wss://) 外部連線，請在獨立瀏覽器開啟以使用房號連線。', true);
+                return;
+            }
+            mp.peer = peer;
+            mp.isHost = true;
+            mp.roomCode = code;
+
+            peer.on('open', (id) => {
+                mp.myId = id;
+                mp.isConnected = true;
+                setMpStatus(`已建立房間！等待好友輸入房號 ${code} 加入`, false);
+                refreshMultiplayerUI();
+            });
+
+            peer.on('connection', (conn) => {
+                conn.on('open', () => {
+                    mp.connections.set(conn.peer, conn);
+                    // 將目前房間內所有玩家資訊同步給新加入的成員
+                    const roster = [getMySyncPayload()];
+                    mp.remotePlayers.forEach(p => roster.push(p));
+                    conn.send({ type: 'ROSTER', players: roster });
+                    conn.send(getMySyncPayload());
+                    refreshMultiplayerUI();
+                });
+                conn.on('data', (data) => handleIncomingData(conn, data));
+                conn.on('close', () => removeRemotePlayer(conn.peer));
+                conn.on('error', () => removeRemotePlayer(conn.peer));
+            });
+
+            peer.on('error', (err) => {
+                if (err.type === 'unavailable-id') {
+                    createMultiplayerRoom(); // 房號衝突時自動重抽
+                } else if (err.type === 'socket-error' || err.type === 'network' || String(err).includes('SecurityError')) {
+                    setMpStatus('目前預覽沙盒封鎖外部 WebSocket 連線，請在獨立分頁開啟以使用房號連線。', true);
+                } else {
+                    setMpStatus(`連線異常 (${err.type})，請重試`, true);
+                }
+            });
+        }
+
+        function joinMultiplayerRoom() {
+            if (typeof Peer === 'undefined') {
+                setMpStatus('錯誤：PeerJS 連線模組載入失敗，請檢查網路。', true);
+                return;
+            }
+            const rawCode = document.getElementById('mp-join-code-input').value.trim().toUpperCase().replace(/^APEX-/, '').replace(/^NEONAPEX-/, '');
+            if (rawCode.length < 4) {
+                setMpStatus('請輸入有效的 5 碼房間代碼！', true);
+                return;
+            }
+
+            disconnectMultiplayer(true);
+            const inputName = document.getElementById('mp-nickname-input').value.trim();
+            if (inputName) mp.myName = inputName;
+
+            mp.isHost = false;
+            mp.roomCode = rawCode;
+            const hostPeerId = 'NEONAPEX-' + rawCode;
+            setMpStatus(`正在連線至房間 ${rawCode}...`, false);
+
+            let peer;
+            try {
+                peer = new Peer({ debug: 0 });
+            } catch (err) {
+                setMpStatus('目前預覽沙盒封鎖 WebSocket (wss://) 外部連線，請在獨立瀏覽器開啟以使用房號連線。', true);
+                return;
+            }
+            mp.peer = peer;
+
+            peer.on('open', (id) => {
+                mp.myId = id;
+                const conn = peer.connect(hostPeerId, { reliable: false });
+                conn.on('open', () => {
+                    mp.isConnected = true;
+                    mp.connections.set(hostPeerId, conn);
+                    conn.send(getMySyncPayload());
+                    setMpStatus(`成功加入房間 ${rawCode}！已與好友同場競速`, false);
+                    refreshMultiplayerUI();
+                });
+                conn.on('data', (data) => handleIncomingData(conn, data));
+                conn.on('close', () => {
+                    setMpStatus('與房主的連線已中斷', true);
+                    disconnectMultiplayer(false);
+                });
+                conn.on('error', () => {
+                    setMpStatus('無法連線至該房間，請確認房號是否正確', true);
+                });
+            });
+
+            peer.on('error', (err) => {
+                if (err.type === 'socket-error' || err.type === 'network' || String(err).includes('SecurityError')) {
+                    setMpStatus('目前預覽沙盒封鎖外部 WebSocket 連線，請在獨立分頁開啟以使用房號連線。', true);
+                } else {
+                    setMpStatus(`找不到房間 ${rawCode} (${err.type})`, true);
+                }
+            });
+        }
+
+        function disconnectMultiplayer(silent) {
+            mp.connections.forEach(c => { try { c.close(); } catch (e) {} });
+            mp.connections.clear();
+            mp.remotePlayers.forEach(p => { if (p.mesh) scene.remove(p.mesh); });
+            mp.remotePlayers.clear();
+            if (mp.peer) {
+                try { mp.peer.destroy(); } catch (e) {}
+                mp.peer = null;
+            }
+            mp.isConnected = false;
+            mp.isHost = false;
+            mp.roomCode = '';
+            if (!silent) {
+                setMpStatus('狀態：尚未連線 (單人模式)', false);
+            }
+            refreshMultiplayerUI();
+        }
+
+        function setMpStatus(msg, isError) {
+            const el = document.getElementById('mp-status-text');
+            if (el) {
+                el.innerText = msg;
+                el.className = isError ? 'text-rose-400 font-bold' : 'text-emerald-300 font-bold';
+            }
+        }
+
+        function refreshMultiplayerUI() {
+            const btnLabel = document.getElementById('mp-btn-label');
+            const setupSec = document.getElementById('mp-setup-section');
+            const connSec = document.getElementById('mp-connected-section');
+            const roomCodeEl = document.getElementById('mp-active-room-code');
+            const countEl = document.getElementById('mp-player-count');
+            const listEl = document.getElementById('mp-player-list');
+            const lbPanel = document.getElementById('mp-leaderboard');
+            const roomBadge = document.getElementById('mp-room-badge');
+
+            const totalPlayers = 1 + mp.remotePlayers.size;
+
+            if (mp.isConnected) {
+                if (btnLabel) btnLabel.innerText = `房間 ${mp.roomCode} (${totalPlayers}人)`;
+                if (setupSec) setupSec.classList.add('hidden');
+                if (connSec) connSec.classList.remove('hidden');
+                if (roomCodeEl) roomCodeEl.innerText = mp.roomCode;
+                if (countEl) countEl.innerText = totalPlayers;
+                if (lbPanel) lbPanel.classList.remove('hidden');
+                if (roomBadge) roomBadge.innerText = `ROOM: ${mp.roomCode}`;
+
+                if (listEl) {
+                    let html = `<div class="flex justify-between items-center px-2.5 py-1.5 rounded-lg bg-cyan-950/50 border border-cyan-500/40">
+                        <span class="font-bold text-cyan-300">👑 ${mp.myName} (你${mp.isHost ? ' / 房主' : ''})</span>
+                        <span class="text-slate-300">${CAR_MODELS[state.carModel].name}</span>
+                    </div>`;
+                    mp.remotePlayers.forEach(p => {
+                        html += `<div class="flex justify-between items-center px-2.5 py-1.5 rounded-lg bg-slate-800/80">
+                            <span class="font-bold text-emerald-300">🏎️ ${p.name}</span>
+                            <span class="text-slate-400">${CAR_MODELS[p.carModel]?.name || '超跑'} • ${Math.round((p.speed || 0) * 100)} km/h</span>
+                        </div>`;
+                    });
+                    listEl.innerHTML = html;
+                }
+            } else {
+                if (btnLabel) btnLabel.innerText = '多人連線 (單人)';
+                if (setupSec) setupSec.classList.remove('hidden');
+                if (connSec) connSec.classList.add('hidden');
+                if (lbPanel) lbPanel.classList.add('hidden');
+            }
+        }
+
+        function updateMultiplayer(dt) {
+            if (!mp.isConnected) return;
+
+            // 1. 高頻同步自身座標與狀態 (約 20Hz，兼顧低延遲與省電)
+            mp.syncTimer += dt;
+            if (mp.syncTimer >= 0.05) {
+                mp.syncTimer = 0;
+                const payload = getMySyncPayload();
+                mp.connections.forEach((conn) => {
+                    if (conn.open) {
+                        try { conn.send(payload); } catch (e) {}
+                    }
+                });
+            }
+
+            // 2. 心跳包防休眠機制 (每 3 秒發送一次 PING，防止手機切背景被瀏覽器切斷 WebRTC)
+            mp.heartbeatTimer += dt;
+            if (mp.heartbeatTimer >= 3.0) {
+                mp.heartbeatTimer = 0;
+                mp.connections.forEach((conn) => {
+                    if (conn.open) {
+                        try { conn.send({ type: 'PING', ts: Date.now() }); } catch (e) {}
+                    }
+                });
+            }
+
+            // 3. 更新遠端玩家 3D 賽車位置 (根據相對行駛距離換算 3D Z 軸座標並平滑內插)
+            const now = performance.now();
+            const ranking = [{ name: mp.myName + ' (你)', dist: state.distance, score: state.score, isMe: true }];
+
+            mp.remotePlayers.forEach((pData, peerId) => {
+                // 超過 12 秒無回應視為離線清理
+                if (now - pData.lastSeen > 12000) {
+                    removeRemotePlayer(peerId);
+                    return;
+                }
+
+                ranking.push({ name: pData.name, dist: pData.distance || 0, score: pData.score || 0, isMe: false });
+
+                if (pData.mesh) {
+                    // 1 km 距離差對應 1000 單位 Z 軸，加上速度預測外插
+                    const distDiffMeters = ((pData.distance || 0) - state.distance) * 1000;
+                    const targetZ = Math.max(-280, Math.min(45, -distDiffMeters));
+                    const targetX = pData.x || 0;
+
+                    pData.visualX += (targetX - pData.visualX) * Math.min(1, 14 * dt);
+                    pData.visualZ += (targetZ - pData.visualZ) * Math.min(1, 14 * dt);
+
+                    pData.mesh.position.x = pData.visualX;
+                    pData.mesh.position.z = pData.visualZ;
+                    pData.mesh.rotation.z = -(pData.vx || 0) * 0.025;
+                    pData.mesh.visible = pData.isPlaying !== false && Math.abs(distDiffMeters) < 350;
+
+                    if (pData.flames) {
+                        pData.flames.forEach(f => {
+                            f.visible = !!pData.isNitro;
+                            if (f.visible) f.scale.z = 0.8 + Math.random() * 0.6;
+                        });
+                    }
+
+                    // 每 0.4 秒更新一次頭頂時速銘牌
+                    if (!pData.lastSpriteUpdate || now - pData.lastSpriteUpdate > 400) {
+                        pData.lastSpriteUpdate = now;
+                        updatePlayerNameSprite(pData);
+                    }
+                }
+            });
+
+            // 4. 更新右上角即時賽道排名榜 (Leaderboard)
+            ranking.sort((a, b) => b.dist - a.dist);
+            const lbList = document.getElementById('mp-leaderboard-list');
+            if (lbList) {
+                lbList.innerHTML = ranking.map((r, i) => `
+                    <div class="flex justify-between items-center ${r.isMe ? 'text-cyan-300 font-bold' : 'text-slate-300'}">
+                        <span class="truncate max-w-[125px]">#${i + 1} ${r.name}</span>
+                        <span>${r.dist.toFixed(2)} km</span>
+                    </div>
+                `).join('');
+            }
+        }
+
+        function openMultiplayerModal() {
+            const nickInput = document.getElementById('mp-nickname-input');
+            if (nickInput && !nickInput.value) {
+                nickInput.value = mp.myName;
+            }
+            refreshMultiplayerUI();
+            document.getElementById('mp-modal').classList.remove('hidden');
+        }
+
+        // --- 9. 攝影機視角與 HUD 更新 ---
+        function updateCamera(dt) {
+            if (!playerCar) return;
+
+            const targetFov = state.isNitroActive ? 78 : (62 + (state.speed / state.maxSpeed) * 10);
+            camera.fov += (targetFov - camera.fov) * 8 * dt;
+            camera.updateProjectionMatrix();
+
+            let targetPos = new THREE.Vector3();
+            let lookTarget = new THREE.Vector3();
+
+            if (state.cameraMode === 0) {
+                // 追尾動態視角
+                targetPos.set(playerCar.position.x * 0.82 + state.mouseDragX * 4, 2.85 + state.mouseDragY * 2, 6.8);
+                lookTarget.set(playerCar.position.x * 0.9, 1.15, -18);
+            } else if (state.cameraMode === 1) {
+                // 引擎蓋第一人稱極速視角
+                targetPos.set(playerCar.position.x, 1.48, -0.35);
+                lookTarget.set(playerCar.position.x + state.mouseDragX * 6, 1.25 + state.mouseDragY * 3, -30);
+            } else {
+                // 電影高空俯瞰視角
+                targetPos.set(playerCar.position.x * 0.5 + state.mouseDragX * 6, 9.5, 11.5);
+                lookTarget.set(playerCar.position.x * 0.6, 0.5, -15);
+            }
+
+            if (state.isNitroActive && state.isPlaying) {
+                targetPos.x += (Math.random() - 0.5) * 0.08;
+                targetPos.y += (Math.random() - 0.5) * 0.08;
+            }
+
+            camera.position.lerp(targetPos, 12 * dt);
+            camera.lookAt(lookTarget);
+        }
+
+        function updateHUD() {
+            const kmh = Math.round(state.speed * 100);
+            const speedEl = document.getElementById('speed-display');
+            if (speedEl) speedEl.innerText = kmh;
+
+            const scoreEl = document.getElementById('score-display');
+            if (scoreEl) {
+                scoreEl.innerText = Math.floor(state.score).toLocaleString();
+            }
+
+            const creditsEl = document.getElementById('credits-display');
+            if (creditsEl) {
+                creditsEl.innerText = Math.floor(state.credits).toLocaleString();
+            }
+
+            const weatherEl = document.getElementById('weather-telemetry');
+            if (weatherEl) {
+                const w = WEATHER_MODES[state.weatherIdx];
+                const gripPct = Math.round(w.grip * (0.55 + 0.45 * (state.tireHealth / 100)) * 100);
+                weatherEl.innerText = `${w.name} (抓地 ${gripPct}%)`;
+            }
+
+            const wantedEl = document.getElementById('wanted-display');
+            if (wantedEl) {
+                const stars = Math.ceil(state.wantedLevel);
+                wantedEl.innerText = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+                wantedEl.className = stars > 0 ? 'text-rose-500 font-bold animate-pulse' : 'text-slate-500 font-bold';
+            }
+
+            const distEl = document.getElementById('dist-display');
+            if (distEl) distEl.innerText = state.distance.toFixed(2) + " km";
+
+            const nearMissEl = document.getElementById('near-miss-display');
+            if (nearMissEl) nearMissEl.innerText = state.nearMissCount + " 次";
+
+            // 更新遙測面板中的引擎溫度、油/電量與輪胎壽命
+            const tempInt = Math.round(state.engineTemp);
+            const tempEl = document.getElementById('temp-telemetry');
+            if (tempEl) {
+                tempEl.innerText = `${tempInt}°C`;
+                if (tempInt >= 118) {
+                    tempEl.className = 'text-rose-500 font-bold animate-pulse';
+                } else if (tempInt >= 104) {
+                    tempEl.className = 'text-amber-400 font-bold';
+                } else {
+                    tempEl.className = 'text-emerald-400 font-bold';
+                }
+            }
+
+            const fuelInt = Math.round(state.fuel);
+            const fuelEl = document.getElementById('fuel-telemetry');
+            if (fuelEl) {
+                fuelEl.innerText = `${fuelInt}%`;
+                fuelEl.className = fuelInt <= 20 ? 'text-rose-500 font-bold animate-pulse' : 'text-amber-400 font-bold';
+            }
+
+            const tireInt = Math.round(state.tireHealth);
+            const tireEl = document.getElementById('tire-telemetry');
+            if (tireEl) {
+                tireEl.innerText = state.isBlowout ? '爆胎 (0%)' : `${tireInt}%`;
+                tireEl.className = tireInt <= 25 ? 'text-rose-500 font-bold animate-pulse' : 'text-cyan-400 font-bold';
+            }
+
+            const gearEl = document.getElementById('gear-display');
+            if (gearEl) {
+                if (CAR_MODELS[state.carModel].isEV) {
+                    gearEl.innerText = state.speed < 0.05 ? 'P' : 'EV';
+                } else if (state.transmission === 'MT') {
+                    gearEl.innerText = 'M' + state.manualGear;
+                } else {
+                    const speedRatio = Math.min(1, state.speed / state.nitroMaxSpeed);
+                    gearEl.innerText = state.speed < 0.05 ? 'N' : 'D' + Math.min(6, Math.floor(speedRatio * 6) + 1);
+                }
+            }
+
+            const rpmNumEl = document.getElementById('rpm-num-display');
+            if (rpmNumEl) {
+                rpmNumEl.innerText = `${Math.round(state.rpm).toLocaleString()} RPM`;
+            }
+
+            const rpmBar = document.getElementById('rpm-bar');
+            if (rpmBar) {
+                const rpmPercent = Math.min(100, Math.max(0, ((state.rpm - 1000) / 8000) * 100));
+                rpmBar.style.width = rpmPercent + '%';
+            }
+
+            const nitroBar = document.getElementById('nitro-bar');
+            if (nitroBar) {
+                nitroBar.style.width = state.nitro + '%';
+                if (state.isNitroActive) {
+                    nitroBar.classList.add('nitro-active');
+                } else {
+                    nitroBar.classList.remove('nitro-active');
+                }
+            }
+
+            // 更新底部數位油/電量條、溫度條與輪胎壽命條
+            const fuelTag = document.getElementById('fuel-label-tag');
+            if (fuelTag) fuelTag.innerText = CAR_MODELS[state.carModel].isEV ? 'BATT' : 'FUEL';
+
+            const fuelBar = document.getElementById('fuel-bar');
+            if (fuelBar) fuelBar.style.width = state.fuel + '%';
+
+            const tempBar = document.getElementById('temp-bar');
+            if (tempBar) {
+                const tempPct = Math.max(5, Math.min(100, ((state.engineTemp - 40) / 90) * 100));
+                tempBar.style.width = tempPct + '%';
+            }
+
+            const tireBar = document.getElementById('tire-bar');
+            if (tireBar) tireBar.style.width = state.tireHealth + '%';
+        }
+
+        // --- 10. 功能切換控制 (車庫 / 改裝商店 / 手排自排 / 動態天氣 / 畫質) ---
+        function openGarageModal() {
+            const grid = document.getElementById('garage-grid');
+            grid.innerHTML = '';
+            Object.values(CAR_MODELS).forEach(car => {
+                const isSelected = state.carModel === car.id;
+                const card = document.createElement('div');
+                card.className = `p-4 rounded-2xl border ${isSelected ? 'border-cyan-400 bg-cyan-950/40' : 'border-slate-700 bg-slate-900/70'} flex flex-col justify-between gap-2`;
+                card.innerHTML = `
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <span class="font-black text-base text-white">${car.name}</span>
+                            <span class="text-[11px] font-mono text-cyan-300">${car.enName}</span>
+                        </div>
+                        <p class="text-xs text-slate-300 mt-1">${car.desc}</p>
+                        <div class="grid grid-cols-3 gap-1 mt-2 text-[10px] font-mono text-slate-400">
+                            <div>扭力: <span class="text-amber-300">${Math.round(car.accelMult * 100)}%</span></div>
+                            <div>過彎: <span class="text-emerald-300">${Math.round(car.gripMult * 100)}%</span></div>
+                            <div>動力: <span class="text-pink-300">${car.isEV ? '純電無熱' : '燃油渦輪'}</span></div>
+                        </div>
+                    </div>
+                    <button onclick="selectCarModel('${car.id}')" class="w-full py-2 rounded-xl font-bold text-xs ${isSelected ? 'bg-emerald-500 text-slate-950' : 'bg-indigo-500 hover:bg-indigo-400 text-white'} transition cursor-pointer">
+                        ${isSelected ? '✓ 目前駕駛中' : '切換駕駛此車款'}
+                    </button>
+                `;
+                grid.appendChild(card);
+            });
+            document.getElementById('garage-modal').classList.remove('hidden');
+        }
+
+        function selectCarModel(id) {
+            state.carModel = id;
+            document.getElementById('car-model-label').innerText = CAR_MODELS[id].name;
+            buildPlayerSupercar();
+            updateAudioCharacter();
+            playShiftSound();
+            openGarageModal();
+        }
+
+        function openShopModal() {
+            document.getElementById('shop-credits').innerText = Math.floor(state.credits).toLocaleString();
+            const list = document.getElementById('shop-items-list');
+            list.innerHTML = '';
+            UPGRADE_DEFS.forEach(item => {
+                const lv = state.upgrades[item.key];
+                const isMax = lv >= item.maxLv;
+                const cost = item.baseCost * lv;
+                const canAfford = state.credits >= cost && !isMax;
+
+                const row = document.createElement('div');
+                row.className = 'p-3 rounded-2xl bg-slate-900/80 border border-slate-700 flex items-center justify-between gap-3';
+                row.innerHTML = `
+                    <div class="flex-1">
+                        <div class="flex items-center gap-2">
+                            <span class="font-bold text-sm text-white">${item.name}</span>
+                            <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono text-[10px]">Lv.${lv} / ${item.maxLv}</span>
+                        </div>
+                        <p class="text-xs text-slate-400 mt-0.5">${item.desc}</p>
+                    </div>
+                    <button onclick="buyUpgrade('${item.key}')" ${!canAfford ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl text-xs font-black transition ${isMax ? 'bg-emerald-600/40 text-emerald-300' : (canAfford ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer' : 'bg-slate-800 text-slate-500 cursor-not-allowed')}">
+                        ${isMax ? '已滿級 MAX' : `升級 (${cost} CR)`}
+                    </button>
+                `;
+                list.appendChild(row);
+            });
+            document.getElementById('shop-modal').classList.remove('hidden');
+        }
+
+        function buyUpgrade(key) {
+            const def = UPGRADE_DEFS.find(u => u.key === key);
+            if (!def) return;
+            const lv = state.upgrades[key];
+            const cost = def.baseCost * lv;
+            if (lv < def.maxLv && state.credits >= cost) {
+                state.credits -= cost;
+                state.upgrades[key]++;
+                openShopModal();
+            }
+        }
+
+        function closeModals() {
+            document.getElementById('garage-modal').classList.add('hidden');
+            document.getElementById('shop-modal').classList.add('hidden');
+            document.getElementById('mp-modal').classList.add('hidden');
+        }
+
+        function toggleTransmission() {
+            state.transmission = state.transmission === 'AT' ? 'MT' : 'AT';
+            const isMT = state.transmission === 'MT';
+            document.getElementById('trans-label').innerText = isMT ? '手排 (MT)' : '自排 (AT)';
+            const btnDown = document.getElementById('btn-shift-down');
+            const btnUp = document.getElementById('btn-shift-up');
+            if (isMT && !CAR_MODELS[state.carModel].isEV) {
+                btnDown?.classList.remove('hidden');
+                btnUp?.classList.remove('hidden');
+                state.manualGear = Math.max(1, Math.min(6, Math.ceil((state.speed / state.maxSpeed) * 6)));
+            } else {
+                btnDown?.classList.add('hidden');
+                btnUp?.classList.add('hidden');
+            }
+        }
+
+        // 收起 / 展開上方功能列與右側改裝面板
+        function toggleTopMenu() {
+            state.topMenuCollapsed = !state.topMenuCollapsed;
+            const menuContainer = document.getElementById('top-collapsible-menu');
+            const iconEl = document.getElementById('toggle-menu-icon');
+            const labelEl = document.getElementById('toggle-menu-label');
+            if (state.topMenuCollapsed) {
+                menuContainer?.classList.add('hidden');
+                if (iconEl) iconEl.innerText = '🔽';
+                if (labelEl) labelEl.innerText = '展開選單';
+            } else {
+                menuContainer?.classList.remove('hidden');
+                if (iconEl) iconEl.innerText = '🔼';
+                if (labelEl) labelEl.innerText = '收起選單';
+            }
+        }
+
+        function cycleWeatherManual() {
+            state.weatherIdx = (state.weatherIdx + 1) % WEATHER_MODES.length;
+            state.weatherTimer = 0;
+            applyWeatherVisuals();
+        }
+
+        // 套用動態天氣視覺與路面濕滑反光效果
+        function applyWeatherVisuals() {
+            const w = WEATHER_MODES[state.weatherIdx];
+            if (rainSystem && rainSystem.material) {
+                rainSystem.material.opacity = w.rainOpacity;
+            }
+            if (roadSegments.length > 0 && roadSegments[0].children[0] && roadSegments[0].children[0].material) {
+                roadSegments[0].children[0].material.roughness = w.roadRoughness;
+                roadSegments[0].children[0].material.needsUpdate = true;
+            }
+            if (scene && scene.fog) {
+                scene.fog.density = state.weatherIdx === 2 ? 0.0115 : 0.0052;
+            }
+            const btnLabel = document.getElementById('weather-btn-label');
+            if (btnLabel) {
+                btnLabel.innerText = w.name.split(' ')[1] || '動態天氣';
+            }
+        }
+
+        function setCarColor(hex) {
+            state.carColorHex = hex;
+            if (carBodyMesh) {
+                const newTex = createCarLiveryTexture(state.carColorHex, state.carLivery);
+                if (carBodyMesh.material.map) carBodyMesh.material.map.dispose();
+                carBodyMesh.material.map = newTex;
+                carBodyMesh.material.needsUpdate = true;
+            }
+        }
+
+        function setCarLivery(liveryType) {
+            state.carLivery = liveryType;
+            if (carBodyMesh) {
+                const newTex = createCarLiveryTexture(state.carColorHex, state.carLivery);
+                if (carBodyMesh.material.map) carBodyMesh.material.map.dispose();
+                carBodyMesh.material.map = newTex;
+                carBodyMesh.material.needsUpdate = true;
+            }
+        }
+
+        function cycleCamera() {
+            state.cameraMode = (state.cameraMode + 1) % 3;
+            const labels = ["追尾視角", "引擎蓋視角", "電影高空"];
+            document.getElementById('cam-label').innerText = labels[state.cameraMode];
+        }
+
+        function cycleEnvironment() {
+            state.envMode = (state.envMode + 1) % 3;
+            const labels = ["賽博夜都", "落日余暉", "暴雨極光"];
+            const bgColors = [0x060814, 0x1f0c1d, 0x04151f];
+            const lightColors = [0x88ccff, 0xff9e6d, 0x34d399];
+
+            document.getElementById('env-label').innerText = labels[state.envMode];
+            scene.background.setHex(bgColors[state.envMode]);
+            scene.fog.color.setHex(bgColors[state.envMode]);
+            dirLight.color.setHex(lightColors[state.envMode]);
+        }
+
+        function applyResolutionMode() {
+            const presets = [
+                { label: "720P HD", dpr: 0.85 },
+                { label: "1080P FHD", dpr: 1.25 },
+                { label: "4K UHD", dpr: 2.0 },
+                { label: "8K FUHD", dpr: 3.0 }
+            ];
+            const preset = presets[state.resMode];
+            renderer.setPixelRatio(preset.dpr);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+
+            const w = Math.round(window.innerWidth * preset.dpr);
+            const h = Math.round(window.innerHeight * preset.dpr);
+            document.getElementById('res-label').innerText = preset.label;
+            document.getElementById('res-display').innerText = `${preset.label} (${w}x${h})`;
+        }
+
+        function cycleResolution() {
+            state.resMode = (state.resMode + 1) % 4;
+            applyResolutionMode();
+        }
+
+        function applyGraphicsQuality() {
+            const configs = [
+                { label: "弱", status: "弱 (LOW)", shadow: false, shadowSize: 512, spots: false, fogDensity: 0.0075 },
+                { label: "中", status: "中 (MED)", shadow: true, shadowSize: 1024, spots: false, fogDensity: 0.0062 },
+                { label: "強", status: "強 (HIGH)", shadow: true, shadowSize: 2048, spots: true, fogDensity: 0.0055 },
+                { label: "極強", status: "極強 (ULTRA)", shadow: true, shadowSize: 4096, spots: true, fogDensity: 0.0048 }
+            ];
+            const cfg = configs[state.gfxMode];
+
+            document.getElementById('gfx-label').innerText = `畫質: ${cfg.label}`;
+            document.getElementById('gfx-status-display').innerText = cfg.status;
+
+            if (dirLight) {
+                dirLight.castShadow = cfg.shadow;
+                dirLight.shadow.mapSize.width = cfg.shadowSize;
+                dirLight.shadow.mapSize.height = cfg.shadowSize;
+                if (dirLight.shadow.map) {
+                    dirLight.shadow.map.dispose();
+                    dirLight.shadow.map = null;
+                }
+            }
+            if (spotLightLeft) spotLightLeft.visible = cfg.spots;
+            if (spotLightRight) spotLightRight.visible = cfg.spots;
+            if (scene && scene.fog) scene.fog.density = cfg.fogDensity;
+        }
+
+        function cycleGraphicsQuality() {
+            state.gfxMode = (state.gfxMode + 1) % 4;
+            applyGraphicsQuality();
+        }
+
+        function toggleAudio() {
+            state.audioEnabled = !state.audioEnabled;
+            document.getElementById('audio-icon').innerText = state.audioEnabled ? "🔊" : "🔇";
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            applyResolutionMode();
+        }
+
+        // --- 11. 鍵盤、滑鼠與全方位手指觸控手勢綁定 ---
+        function setupControls() {
+            document.getElementById('btn-start').addEventListener('click', startGame);
+            document.getElementById('btn-start-mp').addEventListener('click', openMultiplayerModal);
+            document.getElementById('btn-multiplayer').addEventListener('click', openMultiplayerModal);
+            document.getElementById('btn-create-room').addEventListener('click', createMultiplayerRoom);
+            document.getElementById('btn-join-room').addEventListener('click', joinMultiplayerRoom);
+            document.getElementById('btn-leave-room').addEventListener('click', () => disconnectMultiplayer(false));
+            document.getElementById('btn-copy-room').addEventListener('click', () => {
+                if (!mp.roomCode) return;
+                const tempInput = document.createElement('input');
+                tempInput.value = mp.roomCode;
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                document.execCommand('copy');
+                document.body.removeChild(tempInput);
+                const btn = document.getElementById('btn-copy-room');
+                btn.innerText = '✅ 已複製！';
+                setTimeout(() => { btn.innerText = '📋 複製房號'; }, 1800);
+            });
+
+            // 手機/平板切換去通訊軟體複製貼上房號回來時，自動發送重連心跳喚醒 WebRTC
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && mp.isConnected) {
+                    if (mp.peer && mp.peer.disconnected) {
+                        try { mp.peer.reconnect(); } catch (e) {}
+                    }
+                    mp.connections.forEach((conn) => {
+                        if (conn.open) {
+                            try { conn.send({ type: 'PING', ts: Date.now() }); } catch (e) {}
+                        }
+                    });
+                }
+            });
+
+            document.getElementById('btn-toggle-menu')?.addEventListener('click', toggleTopMenu);
+            document.getElementById('btn-garage').addEventListener('click', openGarageModal);
+            document.getElementById('btn-shop').addEventListener('click', openShopModal);
+            document.getElementById('btn-trans').addEventListener('click', toggleTransmission);
+            document.getElementById('btn-weather').addEventListener('click', cycleWeatherManual);
+            document.getElementById('btn-shift-up')?.addEventListener('click', () => shiftGear(1));
+            document.getElementById('btn-shift-down')?.addEventListener('click', () => shiftGear(-1));
+            document.getElementById('btn-camera').addEventListener('click', cycleCamera);
+            document.getElementById('btn-env').addEventListener('click', cycleEnvironment);
+            document.getElementById('btn-res').addEventListener('click', cycleResolution);
+            document.getElementById('btn-gfx').addEventListener('click', cycleGraphicsQuality);
+            document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+
+            // 性能調校滑桿事件：即時調整轉向靈敏度與最高極速
+            const sliderSteer = document.getElementById('slider-steer');
+            const valSteer = document.getElementById('val-steer');
+            sliderSteer.addEventListener('input', (e) => {
+                const v = parseFloat(e.target.value);
+                state.steerSensitivity = v;
+                valSteer.innerText = v;
+            });
+
+            const sliderMaxSpeed = document.getElementById('slider-maxspeed');
+            const valMaxSpeed = document.getElementById('val-maxspeed');
+            sliderMaxSpeed.addEventListener('input', (e) => {
+                const kmh = parseFloat(e.target.value);
+                state.maxSpeed = kmh / 100;
+                state.nitroMaxSpeed = state.maxSpeed * 1.45;
+                valMaxSpeed.innerText = `${kmh} km/h`;
+            });
+
+            window.addEventListener('keydown', (e) => {
+                const code = e.code;
+                if (code === 'KeyW' || code === 'ArrowUp') keys.up = true;
+                if (code === 'KeyS' || code === 'ArrowDown') keys.down = true;
+                if (code === 'KeyA' || code === 'ArrowLeft') keys.left = true;
+                if (code === 'KeyD' || code === 'ArrowRight') keys.right = true;
+                if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'Space') keys.nitro = true;
+                if (code === 'KeyQ') shiftGear(-1);
+                if (code === 'KeyE' && state.transmission === 'MT') shiftGear(1);
+                else if (code === 'KeyE') cycleEnvironment();
+                if (code === 'KeyT') toggleTransmission();
+                if (code === 'KeyC') cycleCamera();
+                if (code === 'KeyM') toggleAudio();
+            });
+
+            window.addEventListener('keyup', (e) => {
+                const code = e.code;
+                if (code === 'KeyW' || code === 'ArrowUp') keys.up = false;
+                if (code === 'KeyS' || code === 'ArrowDown') keys.down = false;
+                if (code === 'KeyA' || code === 'ArrowLeft') keys.left = false;
+                if (code === 'KeyD' || code === 'ArrowRight') keys.right = false;
+                if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'Space') keys.nitro = false;
+            });
+
+            // 綁定虛擬觸控踏板按鈕
+            const bindTouchButton = (id, keyProp) => {
+                const btn = document.getElementById(id);
+                if (!btn) return;
+                btn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); keys[keyProp] = true; }, { passive: false });
+                btn.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); keys[keyProp] = false; }, { passive: false });
+                btn.addEventListener('touchcancel', (e) => { e.preventDefault(); e.stopPropagation(); keys[keyProp] = false; }, { passive: false });
+                btn.addEventListener('mousedown', () => { keys[keyProp] = true; });
+                btn.addEventListener('mouseup', () => { keys[keyProp] = false; });
+                btn.addEventListener('mouseleave', () => { keys[keyProp] = false; });
+            };
+
+            bindTouchButton('touch-left', 'left');
+            bindTouchButton('touch-right', 'right');
+            bindTouchButton('touch-gas', 'up');
+            bindTouchButton('touch-brake', 'down');
+            bindTouchButton('touch-nitro', 'nitro');
+
+            // 畫布手勢：單指滑動類比轉向/油門/煞車 + 雙指氮氣噴射
+            const canvas = document.getElementById('game-canvas');
+            const indicator = document.getElementById('touch-indicator');
+            let touchStartX = 0;
+            let touchStartY = 0;
+            let activeSwipeTouchId = null;
+
+            canvas.addEventListener('touchstart', (e) => {
+                if (!state.isPlaying) return;
+                e.preventDefault();
+                if (e.touches.length >= 2) {
+                    keys.nitro = true;
+                }
+                if (activeSwipeTouchId === null && e.changedTouches.length > 0) {
+                    const t = e.changedTouches[0];
+                    activeSwipeTouchId = t.identifier;
+                    touchStartX = t.clientX;
+                    touchStartY = t.clientY;
+                    indicator.style.left = t.clientX + 'px';
+                    indicator.style.top = t.clientY + 'px';
+                    indicator.classList.remove('hidden');
+                }
+            }, { passive: false });
+
+            canvas.addEventListener('touchmove', (e) => {
+                if (!state.isPlaying) return;
+                e.preventDefault();
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    const t = e.changedTouches[i];
+                    if (t.identifier === activeSwipeTouchId) {
+                        const dx = t.clientX - touchStartX;
+                        const dy = t.clientY - touchStartY;
+                        // 55px 滿舵高靈敏度調校
+                        state.touchSteerAnalog = Math.max(-1, Math.min(1, dx / 55));
+
+                        if (dy < -30) {
+                            keys.up = true;
+                            keys.down = false;
+                        } else if (dy > 35) {
+                            keys.down = true;
+                            keys.up = false;
+                        }
+
+                        indicator.style.left = t.clientX + 'px';
+                        indicator.style.top = t.clientY + 'px';
+                    }
+                }
+            }, { passive: false });
+
+            const endTouchSwipe = (e) => {
+                if (e.touches.length < 2) {
+                    keys.nitro = false;
+                }
+                for (let i = 0; i < e.changedTouches.length; i++) {
+                    if (e.changedTouches[i].identifier === activeSwipeTouchId) {
+                        activeSwipeTouchId = null;
+                        state.touchSteerAnalog = 0;
+                        keys.up = false;
+                        keys.down = false;
+                        indicator.classList.add('hidden');
+                    }
+                }
+            };
+
+            canvas.addEventListener('touchend', endTouchSwipe, { passive: false });
+            canvas.addEventListener('touchcancel', endTouchSwipe, { passive: false });
+
+            // 滑鼠拖曳自由環顧視角
+            canvas.addEventListener('mousedown', (e) => {
+                state.isDragging = true;
+                state.lastMouseX = e.clientX;
+                state.lastMouseY = e.clientY;
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (!state.isDragging) return;
+                const dx = e.clientX - state.lastMouseX;
+                const dy = e.clientY - state.lastMouseY;
+                state.mouseDragX = Math.max(-1.5, Math.min(1.5, state.mouseDragX + dx * 0.005));
+                state.mouseDragY = Math.max(-0.5, Math.min(1.2, state.mouseDragY + dy * 0.005));
+                state.lastMouseX = e.clientX;
+                state.lastMouseY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => {
+                state.isDragging = false;
+            });
+        }
+
+        // --- 12. 主渲染與即時 FPS 監控迴圈 ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const now = performance.now();
+            const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+            lastFrameTime = now;
+
+            // 即時計算 FPS 並更新左上角遙測面板
+            frameCount++;
+            if (now - lastFpsUpdate >= 250) {
+                currentFps = Math.round((frameCount * 1000) / (now - lastFpsUpdate));
+                const fpsEl = document.getElementById('fps-display');
+                fpsEl.innerText = `${currentFps} FPS`;
+
+                if (currentFps >= 50) {
+                    fpsEl.className = 'text-emerald-400 font-bold';
+                } else if (currentFps >= 30) {
+                    fpsEl.className = 'text-amber-400 font-bold';
+                } else {
+                    fpsEl.className = 'text-rose-500 font-bold';
+                }
+                frameCount = 0;
+                lastFpsUpdate = now;
+            }
+
+            updatePhysics(dt);
+            updateCamera(dt);
+            updateHUD();
+            updateEngineAudio();
+
+            renderer.render(scene, camera);
+        }
+
+        // 啟動引擎初始化
+        window.onload = function () {
+            initThreeJS();
+            setupControls();
+            animate();
+        };
+    </script>
+</body>
+</html>
